@@ -2,13 +2,17 @@ package com.terantic.mnapfixes.mixin;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mna.items.artifice.ThaumaturgicCompass;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.context.UseOnContext;
 
 @Mixin(value = ThaumaturgicCompass.class, remap = false )
 public abstract class ThaumaturgicCompassMixin {
@@ -33,5 +37,10 @@ public abstract class ThaumaturgicCompassMixin {
         index = 4)
     private static ThaumaturgicCompass.TrackType mnapfixes$biomeTrackType(ThaumaturgicCompass.TrackType type) {
         return ThaumaturgicCompass.TrackType.Biome;
+    }
+
+    @Inject(method = "useOn", at = @At("HEAD"), cancellable = true, remap = true)
+    private void mnapfixes$passBlockClicks(UseOnContext context, CallbackInfoReturnable<InteractionResult> cir) {
+        cir.setReturnValue(InteractionResult.PASS);
     }
 }
