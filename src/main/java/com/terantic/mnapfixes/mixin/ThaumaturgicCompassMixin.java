@@ -2,6 +2,7 @@ package com.terantic.mnapfixes.mixin;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -25,4 +26,12 @@ public abstract class ThaumaturgicCompassMixin {
             original.call(tag, key, value);
     }
 
+    @ModifyArg(
+        method = "search_biome",
+        at = @At(value = "INVOKE",
+             target = "Lcom/mna/items/artifice/ThaumaturgicCompass;setTrackedPosition(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Lcom/mna/items/artifice/ThaumaturgicCompass$TrackType;)V"),
+        index = 4)
+    private static ThaumaturgicCompass.TrackType mnapfixes$biomeTrackType(ThaumaturgicCompass.TrackType type) {
+        return ThaumaturgicCompass.TrackType.Biome;
+    }
 }
