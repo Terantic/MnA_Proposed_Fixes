@@ -67,6 +67,7 @@ minecraft {
         // applies to all the run configs below
         configureEach {
             workingDirectory project.file('run')
+            property 'geckolib.disable_examples', 'true'
 
             // Recommended logging data for a userdev environment
             // The markers can be added/remove as needed separated by commas.
@@ -96,6 +97,7 @@ minecraft {
         }
 
         server {
+            workingDirectory project.file('run-server')
             property 'forge.enabledGameTestNamespaces', mod_id
             args '--nogui'
         }
@@ -150,6 +152,9 @@ dependencies {
     implementation fg.deobf("local:geckolib-forge-1.20.1:4.8.4")
 	
 	runtimeOnly fg.deobf("local:magichem:0.5.3-pre6-dev")
+    runtimeOnly fg.deobf("local:Terralith:2.5.4")
+    runtimeOnly fg.deobf("local:YungsApi-1.20-Forge:4.0.6")
+    runtimeOnly fg.deobf("local:YungsBetterDesertTemples-1.20-Forge:3.0.3")
 
     // Example mod dependency with JEI - using fg.deobf() ensures the dependency is remapped to your development mappings
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime

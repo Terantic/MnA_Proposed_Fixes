@@ -5,12 +5,19 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mna.rituals.effects.WorldUtils;
+import com.mojang.datafixers.util.Pair;
 import com.terantic.mnapfixes.MNapBase;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.structure.Structure;
 
 @Mixin(value = WorldUtils.class, remap = false )
 public abstract class WorldUtilsMixin {
@@ -24,5 +31,26 @@ public abstract class WorldUtilsMixin {
             structureId, origin, skipKnown, level.dimension().location());
 
     }
+
+    @WrapOperation(
+        method = "locateStructure(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Lnet/minecraft/core/BlockPos;",
+        at = @At(value = "INVOKE",
+                 target = "Lnet/minecraft/world/level/chunk/ChunkGenerator;findNearestMapStructure(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/HolderSet;Lnet/minecraft/core/BlockPos;IZ)Lcom/mojang/datafixers/util/Pair;",
+                 remap = true))
+    private static Pair<BlockPos, Holder<Structure>> mnapfixes$timeLocate(
+        ChunkGenerator generator, ServerLevel level, HolderSet<Structure> structures,
+        BlockPos origin, int radius, boolean skipKnown,
+        Operation<Pair<BlockPos, Holder<Structure>>> original) {
+            long start = System.nanoTime();
+            Pair<BlockPos, Holder<Structure>> result = original.call(generator, level, structures, origin, radius, skipKnown);
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+            MNapBase.LOGGER.info("findNearestMapStructure: {} ms, result={}",
+                elapsedMs,
+                result == null ? "Not found" : result.getFirst());
+
+            return result;
+
+            }
     
 }
