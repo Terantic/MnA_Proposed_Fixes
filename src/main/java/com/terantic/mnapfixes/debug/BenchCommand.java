@@ -5,9 +5,11 @@ import java.util.List;
 
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.terantic.mnapfixes.MNapBase;
+import com.terantic.mnapfixes.search.RingIterator;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -41,18 +43,22 @@ public class BenchCommand {
     @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         MNapBase.LOGGER.info("Registering MNapFixes Debug Commands");
-        event.getDispatcher().register(
-                Commands.literal("mnapfixes")
+
+        LiteralArgumentBuilder<CommandSourceStack> bench = Commands.literal("bench")
+            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                .then(Commands.argument("rings",IntegerArgumentType.integer(0, 30))
+                    .executes(BenchCommand::run)));
+        
+        LiteralArgumentBuilder<CommandSourceStack> ringtest = Commands.literal("ringtest")
+            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                .then(Commands.argument("rings", IntegerArgumentType.integer(0,100))
+                    .executes(BenchCommand::ringTest)));
+
+        event.getDispatcher().register(Commands.literal("mnapfixes")
                         .requires(src -> src.hasPermission(2))
-                        .then(
-                                Commands.literal("bench")
-                                        .then(
-                                                Commands.argument("structure",
-                                                        ResourceKeyArgument.key(Registries.STRUCTURE))
-                                                        .then(
-                                                                Commands.argument("rings",
-                                                                        IntegerArgumentType.integer(0, 30))
-                                                                        .executes(BenchCommand::run)))));
+                        .then(bench)
+                        .then(ringtest));
+                                
     }
 
     private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
@@ -138,32 +144,25 @@ public class BenchCommand {
     private static void walkRings(ServerLevel level, Structure structure, RandomSpreadStructurePlacement spread,
             long levelSeed, BlockPos origin, int rings, Tally tally) {
 
-        int originChunkX = SectionPos.blockToSectionCoord(origin.getX());
-        int originChunkZ = SectionPos.blockToSectionCoord(origin.getZ());
-        int spacing = spread.spacing();
+        int[] perRing = new int[rings + 1];
         int total = 0;
 
+        RingIterator iterator = new RingIterator(spread, levelSeed, origin, rings);
+        while (iterator.hasNext()){
+            RingIterator.Candidate candidate = iterator.next();
+            ChunkPos chunk = candidate.chunk();
+            perRing[candidate.ring()]++;
+            total++;
+            Check check = checkCandidate(level, structure, chunk, tally);
+            if (rings <= 3) {
+                MNapBase.LOGGER.info("bench:    ring {} #{} chunk {} = block ({}, {}) accepted={} h={}",
+                        candidate.ring(), candidate.indexInRing(), chunk, chunk.getMinBlockX(), chunk.getMinBlockZ(),
+                        check.accepted(), check.height());
+            }            
+        }
+
         for (int ring = 0; ring <= rings; ring++) {
-            int inRing = 0;
-            for (int dx = -ring; dx <= ring; dx++) {
-                boolean edgeX = dx == -ring || dx == ring;
-                for (int dz = -ring; dz <= ring; dz++) {
-                    boolean edgeZ = dz == -ring || dz == ring;
-                    if (edgeX || edgeZ) {
-                        ChunkPos candidate = spread.getPotentialStructureChunk(
-                                levelSeed, originChunkX + spacing * dx, originChunkZ + spacing * dz);
-                        inRing++;
-                        Check check = checkCandidate(level, structure, candidate, tally);
-                        if (rings <= 3) {
-                            MNapBase.LOGGER.info("bench:    ring {} #{} chunk {} = block ({}, {}) accepted={} h={}",
-                                    ring, inRing, candidate, candidate.getMinBlockX(), candidate.getMinBlockZ(),
-                                    check.accepted(), check.height());
-                        }
-                    }
-                }
-            }
-            total += inRing;
-            MNapBase.LOGGER.info("bench:    ring {}: {} candidates (expected {})", ring, inRing,
+            MNapBase.LOGGER.info("bench:    ring {}: {} candidates (expected {})", ring, perRing[ring],
                     ring == 0 ? 1 : 8 * ring);
         }
         MNapBase.LOGGER.info("bench:    total {} candidates (expected {})", total, (2 * rings + 1) * (2 * rings + 1));
@@ -240,5 +239,65 @@ public class BenchCommand {
             tally.vanillaAccepted++;
         }
         return new Check(accepted, h);
+    }
+
+    private static int ringTest(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        int rings = IntegerArgumentType.getInteger(ctx, "rings");
+        BlockPos origin = BlockPos.containing(ctx.getSource().getPosition());
+        ChunkGeneratorStructureState state = ctx.getSource().getLevel().getChunkSource().getGeneratorState();
+
+        long start = System.nanoTime();
+        String result = "no random-spread placement";
+        for (StructurePlacement placement : state.getPlacementsForStructure(structure)) {
+            if (placement instanceof RandomSpreadStructurePlacement spread) {
+                result = compareRings(spread, state.getLevelSeed(), origin, rings);
+            }
+        }
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        String message = "ringtest " + structure.key().location() + ", " + rings + " rings from "
+                + origin.toShortString() + ": " + result + " (" + ms + " ms)";
+        MNapBase.LOGGER.info(message);
+        ctx.getSource().sendSuccess(() -> Component.literal(message), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static String compareRings(RandomSpreadStructurePlacement spread, long seed, BlockPos origin, int rings) {
+        int originChunkX = SectionPos.blockToSectionCoord(origin.getX());
+        int originChunkZ = SectionPos.blockToSectionCoord(origin.getZ());
+        int spacing = spread.spacing();
+        RingIterator iterator = new RingIterator(spread, seed, origin, rings);
+        int count = 0;
+
+        for (int ring = 0; ring <= rings; ring++) {
+            int inRing = 0;
+            for (int dx = -ring; dx <= ring; dx++) {
+                boolean edgeX = dx == -ring || dx == ring;
+                for (int dz = -ring; dz <= ring; dz++) {
+                    boolean edgeZ = dz == -ring || dz == ring;
+                    if (edgeX || edgeZ) {
+                        ChunkPos expected = spread.getPotentialStructureChunk(
+                                seed, originChunkX + spacing * dx, originChunkZ + spacing * dz);
+                        inRing++;
+                        count++;
+                        if (!iterator.hasNext()) {
+                            return "MISMATCH at candidate " + count + ": iterator ended early";
+                        }
+                        RingIterator.Candidate actual = iterator.next();
+                        if (!actual.chunk().equals(expected) || actual.ring() != ring
+                                || actual.indexInRing() != inRing) {
+                            return "MISMATCH at candidate " + count + ": expected ring " + ring + " #" + inRing
+                                    + " " + expected + ", iterator gave ring " + actual.ring() + " #"
+                                    + actual.indexInRing() + " " + actual.chunk();
+                        }
+                    }
+                }
+            }
+        }
+        if (iterator.hasNext()) {
+            return "MISMATCH: iterator has candidates left after " + count;
+        }
+        return count + " candidates, all match";
     }
 }
