@@ -1,5 +1,8 @@
 package com.terantic.mnapfixes.debug;
 
+import java.util.Arrays;
+import java.util.List;
+
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
@@ -11,9 +14,23 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceKeyArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.structure.SinglePieceStructure;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -21,23 +38,41 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class BenchCommand {
 
-    @SubscribeEvent 
+    @SubscribeEvent
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         MNapBase.LOGGER.info("Registering MNapFixes Debug Commands");
         event.getDispatcher().register(
-            Commands.literal("mnapfixes")
-                .requires(src -> src.hasPermission(2))
-                .then(
-                    Commands.literal("bench")
+                Commands.literal("mnapfixes")
+                        .requires(src -> src.hasPermission(2))
                         .then(
-                            Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
-                                .then(
-                                    Commands.argument("rings", IntegerArgumentType.integer(0,30))
-                                        .executes(BenchCommand::run)
-                                )
-                        )   
-                )
-        );
+                                Commands.literal("bench")
+                                        .then(
+                                                Commands.argument("structure",
+                                                        ResourceKeyArgument.key(Registries.STRUCTURE))
+                                                        .then(
+                                                                Commands.argument("rings",
+                                                                        IntegerArgumentType.integer(0, 30))
+                                                                        .executes(BenchCommand::run)))));
+    }
+
+    private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
+
+    private static class Tally {
+        long biomeNanos;
+        int biomeSamples;
+        int[] aRejects = new int[SAMPLE_YS.length];
+        int[] aFalseRejects = new int[SAMPLE_YS.length];
+        int aAllRejects;
+        int aAllFalseRejects;
+        int bRejects;
+        int bFalseRejects;
+        int candidates;
+        int vanillaAccepted;
+        long vanillaNanos;
+        long columnNanos;
+    }
+
+    private record Check(boolean accepted, int height) {
     }
 
     private static int run(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
@@ -46,9 +81,164 @@ public class BenchCommand {
         BlockPos origin = BlockPos.containing(ctx.getSource().getPosition());
 
         MNapBase.LOGGER.info("bench: structure={} rings={} origin={}", structure.key().location(), rings, origin);
+
+        ServerLevel level = ctx.getSource().getLevel();
+        ChunkGeneratorStructureState state = level.getChunkSource().getGeneratorState();
+        List<StructurePlacement> placements = state.getPlacementsForStructure(structure);
+
+        MNapBase.LOGGER.info("bench: {} placement(s)", placements.size());
+        Tally tally = new Tally();
+        for (StructurePlacement placement : placements) {
+            if (placement instanceof RandomSpreadStructurePlacement spread) {
+                MNapBase.LOGGER.info("bench:   {} spacing={} separation={} spread={}",
+                        placement.getClass().getSimpleName(), spread.spacing(), spread.separation(),
+                        spread.spreadType());
+                walkRings(level, structure.value(), spread, state.getLevelSeed(), origin, rings, tally);
+
+            } else {
+                MNapBase.LOGGER.info("bench:    {} (not random spread; the bench skips it)",
+                        placement.getClass().getSimpleName());
+            }
+        }
+        long avgMicros = tally.candidates == 0 ? 0 : tally.vanillaNanos / 1000 / tally.candidates;
+        MNapBase.LOGGER.info("bench: {} candidates, vanilla accepted {}, vanilla check total {} ms, avg {} us",
+                tally.candidates, tally.vanillaAccepted, tally.vanillaNanos / 1_000_000, avgMicros);
+        long columnAvgMicros = tally.candidates == 0 ? 0 : tally.columnNanos / 1000 / tally.candidates;
+        MNapBase.LOGGER.info("bench: height column avg {} us", columnAvgMicros);
+
+        long biomeAvgNanos = tally.biomeSamples == 0 ? 0 : tally.biomeNanos / tally.biomeSamples;
+        MNapBase.LOGGER.info("bench: biome sample avg {} ns ({} samples)", biomeAvgNanos, tally.biomeSamples);
+        for (int i = 0; i < SAMPLE_YS.length; i++) {
+            MNapBase.LOGGER.info("bench: A @ Y={}: rejected {}, false rejects {}",
+                    SAMPLE_YS[i], tally.aRejects[i], tally.aFalseRejects[i]);
+        }
+        MNapBase.LOGGER.info("bench: A @ all five (reject only if none match): rejected {}, false rejects {}",
+                tally.aAllRejects, tally.aAllFalseRejects);
+        if (structure.value() instanceof SinglePieceStructure) {
+            MNapBase.LOGGER.info("bench: B (middle column first): rejected {}, false rejects {}",
+                    tally.bRejects, tally.bFalseRejects);
+        } else {
+            MNapBase.LOGGER.info("bench: B: n/a (not a single-piece structure)");
+        }
+
+        String bText = structure.value() instanceof SinglePieceStructure
+                ? String.valueOf(tally.bFalseRejects)
+                : "n/a";
         ctx.getSource().sendSuccess(() -> Component.literal(
-            "bench: " + structure.key().location() + ", " + rings + " rings, from " + origin.toShortString()),false);
+                "bench " + structure.key().location() + ", " + rings + " rings: "
+                        + tally.candidates + " candidates, " + tally.vanillaAccepted + " accepted | column "
+                        + columnAvgMicros + " us, biome " + biomeAvgNanos + " ns | A false rejects at Y "
+                        + Arrays.toString(SAMPLE_YS) + ": " + Arrays.toString(tally.aFalseRejects)
+                        + " | B false rejects: " + bText),
+                false);
+
         return Command.SINGLE_SUCCESS;
     }
-    
+
+    private static void walkRings(ServerLevel level, Structure structure, RandomSpreadStructurePlacement spread,
+            long levelSeed, BlockPos origin, int rings, Tally tally) {
+
+        int originChunkX = SectionPos.blockToSectionCoord(origin.getX());
+        int originChunkZ = SectionPos.blockToSectionCoord(origin.getZ());
+        int spacing = spread.spacing();
+        int total = 0;
+
+        for (int ring = 0; ring <= rings; ring++) {
+            int inRing = 0;
+            for (int dx = -ring; dx <= ring; dx++) {
+                boolean edgeX = dx == -ring || dx == ring;
+                for (int dz = -ring; dz <= ring; dz++) {
+                    boolean edgeZ = dz == -ring || dz == ring;
+                    if (edgeX || edgeZ) {
+                        ChunkPos candidate = spread.getPotentialStructureChunk(
+                                levelSeed, originChunkX + spacing * dx, originChunkZ + spacing * dz);
+                        inRing++;
+                        Check check = checkCandidate(level, structure, candidate, tally);
+                        if (rings <= 3) {
+                            MNapBase.LOGGER.info("bench:    ring {} #{} chunk {} = block ({}, {}) accepted={} h={}",
+                                    ring, inRing, candidate, candidate.getMinBlockX(), candidate.getMinBlockZ(),
+                                    check.accepted(), check.height());
+                        }
+                    }
+                }
+            }
+            total += inRing;
+            MNapBase.LOGGER.info("bench:    ring {}: {} candidates (expected {})", ring, inRing,
+                    ring == 0 ? 1 : 8 * ring);
+        }
+        MNapBase.LOGGER.info("bench:    total {} candidates (expected {})", total, (2 * rings + 1) * (2 * rings + 1));
+    }
+
+    private static Check checkCandidate(ServerLevel level, Structure structure, ChunkPos chunk, Tally tally) {
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        RandomState randomState = level.getChunkSource().randomState();
+        Structure.GenerationContext context = new Structure.GenerationContext(
+                level.registryAccess(),
+                generator,
+                generator.getBiomeSource(),
+                randomState,
+                level.getStructureManager(),
+                level.getSeed(),
+                chunk,
+                level,
+                structure.biomes()::contains);
+
+        long start = System.nanoTime();
+        boolean accepted = structure.findValidGenerationPoint(context).isPresent();
+        tally.vanillaNanos += System.nanoTime() - start;
+
+        start = System.nanoTime();
+        int h = generator.getFirstOccupiedHeight(chunk.getMiddleBlockX(), chunk.getMiddleBlockZ(),
+                Heightmap.Types.WORLD_SURFACE_WG, level, randomState);
+        tally.columnNanos += System.nanoTime() - start;
+
+        BiomeSource biomeSource = generator.getBiomeSource();
+        Climate.Sampler sampler = randomState.sampler();
+        int quartX = QuartPos.fromBlock(chunk.getMiddleBlockX());
+        int quartZ = QuartPos.fromBlock(chunk.getMiddleBlockZ());
+
+        boolean anyMatch = false;
+        for (int i = 0; i < SAMPLE_YS.length; i++) {
+            start = System.nanoTime();
+            Holder<Biome> biome = biomeSource.getNoiseBiome(quartX, QuartPos.fromBlock(SAMPLE_YS[i]), quartZ, sampler);
+            tally.biomeNanos += System.nanoTime() - start;
+            tally.biomeSamples++;
+
+            if (structure.biomes().contains(biome)) {
+                anyMatch = true;
+            } else {
+                tally.aRejects[i]++;
+                if (accepted) {
+                    tally.aFalseRejects[i]++;
+                    MNapBase.LOGGER.info("bench:    A false reject at Y={}: chunk {} h={} biome={}",
+                            SAMPLE_YS[i], chunk, h, biome.unwrapKey().orElse(null));
+                }
+            }
+        }
+
+        if (!anyMatch) {
+            tally.aAllRejects++;
+            if (accepted) {
+                tally.aAllFalseRejects++;
+            }
+        }
+
+        if (structure instanceof SinglePieceStructure) {
+            Holder<Biome> exact = biomeSource.getNoiseBiome(quartX, QuartPos.fromBlock(h), quartZ, sampler);
+            if (!structure.biomes().contains(exact)) {
+                tally.bRejects++;
+                if (accepted) {
+                    tally.bFalseRejects++;
+                    MNapBase.LOGGER.info("bench:    B false reject: chunk {} h={} biome={}",
+                            chunk, h, exact.unwrapKey().orElse(null));
+                }
+            }
+        }
+
+        tally.candidates++;
+        if (accepted) {
+            tally.vanillaAccepted++;
+        }
+        return new Check(accepted, h);
+    }
 }
