@@ -24,6 +24,8 @@ run
 # Files from Forge MDK
 forge*changelog.txt
 
+# Stuff I don't want
 libs/
 ref/
 mcmodsrepo/
+run-server/
