@@ -1,5 +1,6 @@
 package com.terantic.mnapfixes.debug;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 
@@ -10,6 +11,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.RingIterator;
+import com.terantic.mnapfixes.search.RegionSnapshot;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -19,6 +21,10 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.visitors.CollectFields;
+import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -27,12 +33,14 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.SinglePieceStructure;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -76,6 +84,13 @@ public class BenchCommand {
         int vanillaAccepted;
         long vanillaNanos;
         long columnNanos;
+        long scanNanos;
+        int savedChunks;
+        long regionNanos;
+        int regionsWithData;
+        RegionSnapshot snapshot;
+        long snapshotNanos;
+        int snapshotMismatches;
     }
 
     private record Check(boolean accepted, int height) {
@@ -94,6 +109,11 @@ public class BenchCommand {
 
         MNapBase.LOGGER.info("bench: {} placement(s)", placements.size());
         Tally tally = new Tally();
+        long snapStart = System.nanoTime();
+        tally.snapshot = new RegionSnapshot(level);
+        MNapBase.LOGGER.info("bench: region snapshot: {} regions with data, built {} us",
+            tally.snapshot.size(), (System.nanoTime() - snapStart) / 1000);
+
         for (StructurePlacement placement : placements) {
             if (placement instanceof RandomSpreadStructurePlacement spread) {
                 MNapBase.LOGGER.info("bench:   {} spacing={} separation={} spread={}",
@@ -114,6 +134,16 @@ public class BenchCommand {
 
         long biomeAvgNanos = tally.biomeSamples == 0 ? 0 : tally.biomeNanos / tally.biomeSamples;
         MNapBase.LOGGER.info("bench: biome sample avg {} ns ({} samples)", biomeAvgNanos, tally.biomeSamples);
+
+        long scanAvgMicros = tally.candidates == 0 ? 0 : tally.scanNanos / 1000 / tally.candidates;
+        long regionAvgNanos = tally.candidates == 0 ? 0 : tally.regionNanos / tally.candidates;
+        MNapBase.LOGGER.info("bench: saved-data scan avg {} us ({} with data), region file check avg {} us ({} with data)",
+            scanAvgMicros, tally.savedChunks, regionAvgNanos, tally.regionsWithData);
+        
+        long snapshotAvgNanos = tally.candidates == 0 ? 0 : tally.snapshotNanos / tally.candidates;
+        MNapBase.LOGGER.info("bench: snapshot lookup avg {} ns, mismatches with the file check {}",
+            snapshotAvgNanos, tally.snapshotMismatches);
+
         for (int i = 0; i < SAMPLE_YS.length; i++) {
             MNapBase.LOGGER.info("bench: A @ Y={}: rejected {}, false rejects {}",
                     SAMPLE_YS[i], tally.aRejects[i], tally.aFalseRejects[i]);
@@ -232,6 +262,36 @@ public class BenchCommand {
                             chunk, h, exact.unwrapKey().orElse(null));
                 }
             }
+        }
+
+        Path regionDir = DimensionType.getStorageFolder(level.dimension(),
+                level.getServer().getWorldPath(LevelResource.ROOT)).resolve("region");
+        Path regionFile = regionDir.resolve("r." + chunk.getRegionX() + "." + chunk.getRegionZ() + ".mca");
+        start = System.nanoTime();
+        boolean regionHasData = regionFile.toFile().length() > 0;
+        tally.regionNanos += System.nanoTime() - start;
+        if (regionHasData) {
+            start = System.nanoTime();
+            boolean inSnapshot = tally.snapshot.mayHaveSavedData(chunk);
+            tally.snapshotNanos += System.nanoTime() - start;
+            if (inSnapshot != regionHasData) {
+                tally.snapshotMismatches++;
+                MNapBase.LOGGER.info("bench:    snapshot mismatch: chunk {} file check={} snapshot={}",
+                    chunk, regionHasData, inSnapshot);
+            }
+            tally.regionsWithData++;
+        }
+
+        CollectFields fields = new CollectFields(
+            new FieldSelector(IntTag.TYPE, "DataVersion"),
+            new FieldSelector("Level", "Structures", CompoundTag.TYPE, "Starts"),
+            new FieldSelector("structures", CompoundTag.TYPE, "starts"));
+        start = System.nanoTime();
+        level.getChunkSource().chunkScanner().scanChunk(chunk, fields).join();
+        tally.scanNanos += System.nanoTime() - start;
+        if (fields.getResult() instanceof CompoundTag) {
+            tally.savedChunks++;
+            MNapBase.LOGGER.info("bench:    saved data: chunk {} regionHasData={}", chunk, regionHasData);
         }
 
         tally.candidates++;
