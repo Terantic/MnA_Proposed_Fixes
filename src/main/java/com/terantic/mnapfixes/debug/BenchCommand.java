@@ -12,6 +12,8 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.RingIterator;
 import com.terantic.mnapfixes.search.RegionSnapshot;
+import com.terantic.mnapfixes.search.BiomePrecheck;
+import com.terantic.mnapfixes.search.CandidateCheck;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -91,6 +93,13 @@ public class BenchCommand {
         RegionSnapshot snapshot;
         long snapshotNanos;
         int snapshotMismatches;
+        BiomePrecheck precheck;
+        int precheckRejects;
+        int precheckFalseRejects;
+        CandidateCheck pipeline;
+        int[] results = new int[CandidateCheck.Result.values().length];
+        long pipelineNanos;
+        int pipelineFalseRejects;
     }
 
     private record Check(boolean accepted, int height) {
@@ -113,6 +122,10 @@ public class BenchCommand {
         tally.snapshot = new RegionSnapshot(level);
         MNapBase.LOGGER.info("bench: region snapshot: {} regions with data, built {} us",
             tally.snapshot.size(), (System.nanoTime() - snapStart) / 1000);
+
+        tally.precheck = new BiomePrecheck(level, structure.value());
+        MNapBase.LOGGER.info("bench: biome pre-check {}: {}", tally.precheck.applies() ? "on" : "off",
+                tally.precheck.reason());
 
         for (StructurePlacement placement : placements) {
             if (placement instanceof RandomSpreadStructurePlacement spread) {
@@ -150,6 +163,15 @@ public class BenchCommand {
         }
         MNapBase.LOGGER.info("bench: A @ all five (reject only if none match): rejected {}, false rejects {}",
                 tally.aAllRejects, tally.aAllFalseRejects);
+        
+        MNapBase.LOGGER.info("bench: pre-check rejected {}, false rejects {}",
+            tally.precheckRejects, tally.precheckFalseRejects);
+        
+        MNapBase.LOGGER.info("bench: pipeline total {} ms, false rejects {}",
+            tally.pipelineNanos / 1_000_000, tally.pipelineFalseRejects);
+        MNapBase.LOGGER.info("bench: pipeline results {} = {}",
+            Arrays.toString(CandidateCheck.Result.values()), Arrays.toString(tally.results));
+
         if (structure.value() instanceof SinglePieceStructure) {
             MNapBase.LOGGER.info("bench: B (middle column first): rejected {}, false rejects {}",
                     tally.bRejects, tally.bFalseRejects);
@@ -173,6 +195,8 @@ public class BenchCommand {
 
     private static void walkRings(ServerLevel level, Structure structure, RandomSpreadStructurePlacement spread,
             long levelSeed, BlockPos origin, int rings, Tally tally) {
+
+        tally.pipeline = new CandidateCheck(level, structure, spread, tally.snapshot, tally.precheck, false);
 
         int[] perRing = new int[rings + 1];
         int total = 0;
@@ -250,6 +274,26 @@ public class BenchCommand {
             if (accepted) {
                 tally.aAllFalseRejects++;
             }
+        }
+
+        if (tally.precheck.applies() && tally.precheck.rejects(chunk)) {
+            tally.precheckRejects++;
+            if (accepted) {
+                tally.precheckFalseRejects++;
+                MNapBase.LOGGER.info("bench:    pre-check false reject: chunk {}", chunk);
+            }
+        }
+
+        start = System.nanoTime();
+        CandidateCheck.Result result = tally.pipeline.check(chunk);
+        tally.pipelineNanos += System.nanoTime() - start;
+        tally.results[result.ordinal()]++;
+        if (result == CandidateCheck.Result.REJECTED_BY_BIOME && accepted) {
+            tally.pipelineFalseRejects++;
+            MNapBase.LOGGER.info("bench:     pipeline false reject: chunk {}", chunk);
+        }
+        if (result == CandidateCheck.Result.FOUND || result == CandidateCheck.Result.NEEDS_CHUNK) {
+            MNapBase.LOGGER.info("bench:    pipeline {}: chunk {}", result, chunk);
         }
 
         if (structure instanceof SinglePieceStructure) {
