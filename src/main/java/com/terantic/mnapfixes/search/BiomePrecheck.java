@@ -1,6 +1,13 @@
 package com.terantic.mnapfixes.search;
 
 import java.util.Map;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import com.mojang.datafixers.util.Pair;
+
+import com.terantic.mnapfixes.mixin.MultiNoiseBiomeSourceAccessor;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
@@ -10,6 +17,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureType;
 
@@ -41,15 +49,16 @@ public class BiomePrecheck {
         this.quartY = QuartPos.fromBlock(level.getMaxBuildHeight() - 4);
 
         Integer found = SAMPLE_OFFSET.get(structure.type());
+        String problem;
         if (found == null) {
             this.offset = 0;
-            this.applies = false;
-            this.reason = "type " + BuiltInRegistries.STRUCTURE_TYPE.getKey(structure.type()) + " has no fixed biome point";
+            problem = "type " + BuiltInRegistries.STRUCTURE_TYPE.getKey(structure.type()) + " has no fixed biome point";
         } else {
             this.offset = found;
-            this.applies = true;
-            this.reason = "biome point at block offset " + found;
+            problem = checkDepthLayout(biomeSource, structure);
         }
+        this.applies = problem == null;
+        this.reason = applies ? "biome point at block offset " + offset + ", depth layout ok" : problem;
     }
     public boolean applies() {
         return applies;
@@ -63,6 +72,41 @@ public class BiomePrecheck {
         Holder<Biome> biome = biomeSource.getNoiseBiome(QuartPos.fromBlock(chunk.getBlockX(offset)), quartY,
                 QuartPos.fromBlock(chunk.getBlockZ(offset)), sampler);
         return !structure.biomes().contains(biome);
+    }
+
+    private static String checkDepthLayout(BiomeSource source, Structure structure) {
+        if (!(source instanceof MultiNoiseBiomeSource multiNoise)) {
+            return "biome source " + source.getClass().getSimpleName() + " is not climate-based";
+        }
+        List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries =
+                ((MultiNoiseBiomeSourceAccessor) multiNoise).mnapfixes$parameters().values();
+        
+        Set<Climate.Parameter> structureDepths = new HashSet<>();
+        for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : entries) {
+            if (structure.biomes().contains(entry.getSecond())) {
+                structureDepths.add(entry.getFirst().depth());
+            }
+        }
+        if (structureDepths.isEmpty()) {
+            return "none of its biomes are in this dimension's biome table";
+        }
+        if (structureDepths.size() > 1) {
+            return "its biomes u se " + structureDepths.size() + " depth ranges";
+        }
+
+        Climate.Parameter surface = structureDepths.iterator().next();
+        for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : entries) {
+            Climate.Parameter depth = entry.getFirst().depth();
+            if (!depth.equals(surface) && depth.min() < surface.max()) {
+                return "depth range " + describe(depth) + 
+                 " is not entirely deeper than " + describe(surface);
+            }
+        }
+        return null;
+    }
+
+    private static String describe(Climate.Parameter range) {
+        return "[" + Climate.unquantizeCoord(range.min()) + ", " + Climate.unquantizeCoord(range.max()) + "]";
     }
 
     

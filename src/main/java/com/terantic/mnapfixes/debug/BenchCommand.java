@@ -3,7 +3,10 @@ package com.terantic.mnapfixes.debug;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
+import com.mojang.datafixers.util.Pair;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -14,6 +17,7 @@ import com.terantic.mnapfixes.search.RingIterator;
 import com.terantic.mnapfixes.search.RegionSnapshot;
 import com.terantic.mnapfixes.search.BiomePrecheck;
 import com.terantic.mnapfixes.search.CandidateCheck;
+import com.terantic.mnapfixes.mixin.MultiNoiseBiomeSourceAccessor;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -33,6 +37,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -126,6 +131,28 @@ public class BenchCommand {
         tally.precheck = new BiomePrecheck(level, structure.value());
         MNapBase.LOGGER.info("bench: biome pre-check {}: {}", tally.precheck.applies() ? "on" : "off",
                 tally.precheck.reason());
+
+        BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
+        if (source instanceof MultiNoiseBiomeSource multiNoise) {
+            Climate.ParameterList<Holder<Biome>> parameters = 
+                    ((MultiNoiseBiomeSourceAccessor) multiNoise).mnapfixes$parameters();
+            Map<Climate.Parameter, int[]> depths = new LinkedHashMap<>();
+            for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : parameters.values()) {
+                int[] counts = depths.computeIfAbsent(entry.getFirst().depth(), d -> new int[2]);
+                counts[0]++;
+                if (structure.value().biomes().contains(entry.getSecond())) {
+                    counts[1]++;
+                }
+            }
+            MNapBase.LOGGER.info("bench: biome table: {} entries, {} depth ranges",
+                parameters.values().size(), depths.size());
+            depths.forEach((depth, counts) -> MNapBase.LOGGER.info(
+                "bench:    depth [{}, {}]: {} entries, {} for this structure",
+                Climate.unquantizeCoord(depth.min()), Climate.unquantizeCoord(depth.max()),
+                counts[0], counts[1]));
+        } else {
+            MNapBase.LOGGER.info("bench biome source {} is not climate-based", source.getClass().getSimpleName());
+        }
 
         for (StructurePlacement placement : placements) {
             if (placement instanceof RandomSpreadStructurePlacement spread) {

@@ -4,6 +4,6 @@
 	"package": "com.terantic.mnapfixes.mixin",
 	"compatibilityLevel": "JAVA_17",
 	"refmap": "mnapfixes.refmap.json",
-	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin"],
+	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor"],
 	"injectors": { "defaultRequire": 1 }
 }
