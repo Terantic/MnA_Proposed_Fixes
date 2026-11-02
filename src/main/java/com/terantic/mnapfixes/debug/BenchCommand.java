@@ -14,6 +14,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.RingIterator;
+import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.RegionSnapshot;
 import com.terantic.mnapfixes.search.BiomePrecheck;
 import com.terantic.mnapfixes.search.CandidateCheck;
@@ -69,10 +70,17 @@ public class BenchCommand {
                 .then(Commands.argument("rings", IntegerArgumentType.integer(0,100))
                     .executes(BenchCommand::ringTest)));
 
+        LiteralArgumentBuilder<CommandSourceStack> search = Commands.literal("search")
+            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                .then(Commands.argument("rings", IntegerArgumentType.integer(0,100))
+                    .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
+                        .executes(BenchCommand::search))));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                         .requires(src -> src.hasPermission(2))
                         .then(bench)
-                        .then(ringtest));
+                        .then(ringtest)
+                        .then(search));
                                 
     }
 
@@ -127,10 +135,11 @@ public class BenchCommand {
         tally.snapshot = new RegionSnapshot(level);
         MNapBase.LOGGER.info("bench: region snapshot: {} regions with data, built {} us",
             tally.snapshot.size(), (System.nanoTime() - snapStart) / 1000);
-
+        
+        long precheckStart = System.nanoTime();
         tally.precheck = new BiomePrecheck(level, structure.value());
-        MNapBase.LOGGER.info("bench: biome pre-check {}: {}", tally.precheck.applies() ? "on" : "off",
-                tally.precheck.reason());
+        MNapBase.LOGGER.info("bench: biome pre-check {}: {} (built {} us)", tally.precheck.applies() ? "on" : "off",
+                tally.precheck.reason(), (System.nanoTime() - precheckStart) / 1000);
 
         BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
         if (source instanceof MultiNoiseBiomeSource multiNoise) {
@@ -430,5 +439,44 @@ public class BenchCommand {
             return "MISMATCH: iterator has candidates left after " + count;
         }
         return count + " candidates, all match";
+    }
+
+    private static int search(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        int rings = IntegerArgumentType.getInteger(ctx, "rings");
+        int budgetMs = IntegerArgumentType.getInteger(ctx, "budgetMs");
+        BlockPos origin = BlockPos.containing(ctx.getSource().getPosition());
+        ServerLevel level = ctx.getSource().getLevel();
+
+        RandomSpreadStructurePlacement placement = SearchJob.soleRandomSpread(level, structure);
+        if (placement == null) {
+            ctx.getSource().sendFailure(Component.literal("search: " + structure.key().location()
+                + " is not a single random-spread placement; vanilla handles it"));
+            return 0;
+        }
+
+        long start = System.nanoTime();
+        SearchJob job = new SearchJob(level, structure, placement, origin, rings, false);
+        long setupMs = (System.nanoTime() - start) / 1_000_000;
+        int steps = 0;
+        long longestNanos = 0;
+        SearchJob.Status status;
+        do {
+            long stepStart = System.nanoTime();
+            status = job.step(budgetMs * 1_000_000L);
+            longestNanos = Math.max(longestNanos, System.nanoTime() - stepStart);
+            steps++;
+        } while (status == SearchJob.Status.RUNNING);
+        long totalMs = (System.nanoTime() - start) / 1_000_000;
+
+        String found = status == SearchJob.Status.FOUND ? " at " + job.result().toShortString() : "";
+        String summary = "search " + structure.key().location() + " from " + origin.toShortString() + ", "
+                + rings + " rings, budget " + budgetMs + " ms: " + status + found
+                + " | " + job.candidates() + " candidates, " + job.confirmations() + " confirmations ("
+                + job.confirmNanos() / 1_000_000 + " ms) | " + steps + " steps, longest "
+                + longestNanos / 1_000_000 + " ms | setup " + setupMs + " ms, total " + totalMs + " ms";
+        MNapBase.LOGGER.info("bench: {}", summary);
+        ctx.getSource().sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
     }
 }

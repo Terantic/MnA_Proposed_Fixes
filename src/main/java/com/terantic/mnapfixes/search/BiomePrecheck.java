@@ -56,10 +56,14 @@ public class BiomePrecheck {
         } else {
             this.offset = found;
             problem = checkDepthLayout(biomeSource, structure);
+            if (problem == null) {
+                problem = checkClimateShape(level, sampler, quartY);
+            }
         }
         this.applies = problem == null;
         this.reason = applies ? "biome point at block offset " + offset + ", depth layout ok" : problem;
     }
+
     public boolean applies() {
         return applies;
     }
@@ -73,6 +77,8 @@ public class BiomePrecheck {
                 QuartPos.fromBlock(chunk.getBlockZ(offset)), sampler);
         return !structure.biomes().contains(biome);
     }
+
+    //Strict rule: one depth range.  Every other range entirely deeper
 
     private static String checkDepthLayout(BiomeSource source, Structure structure) {
         if (!(source instanceof MultiNoiseBiomeSource multiNoise)) {
@@ -91,7 +97,7 @@ public class BiomePrecheck {
             return "none of its biomes are in this dimension's biome table";
         }
         if (structureDepths.size() > 1) {
-            return "its biomes u se " + structureDepths.size() + " depth ranges";
+            return "its biomes use " + structureDepths.size() + " depth ranges";
         }
 
         Climate.Parameter surface = structureDepths.iterator().next();
@@ -108,6 +114,41 @@ public class BiomePrecheck {
     private static String describe(Climate.Parameter range) {
         return "[" + Climate.unquantizeCoord(range.min()) + ", " + Climate.unquantizeCoord(range.max()) + "]";
     }
+
+    // Spot check behind the depth rule.  At a 4 x 4 grid of columents 4096 blocks apart, from the bottom of the
+    // world up to the top sample: the other five climate values must not change, and the depth must never rise.
+    // Returns null when every column passes, otherweise where it failed.
+    private static String checkClimateShape(ServerLevel level, Climate.Sampler sampler, int topQuartY) {
+        int bottomQuartY = QuartPos.fromBlock(level.getMinBuildHeight());
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                int blockX = (2 * i - 3) * 2048;
+                int blockZ = (2 * j - 3) * 2048;
+                int quartX = QuartPos.fromBlock(blockX);
+                int quartZ = QuartPos.fromBlock(blockZ);
+                Climate.TargetPoint below = sampler.sample(quartX, bottomQuartY, quartZ);
+                for (int quartY = bottomQuartY + 1; quartY <= topQuartY; quartY++) {
+                    Climate.TargetPoint above = sampler.sample(quartX, quartY, quartZ);
+                    if (above.temperature() != below.temperature()
+                            || above.humidity() != below.humidity()
+                            || above.continentalness() != below.continentalness()
+                            || above.erosion() != below.erosion()
+                            || above.weirdness() != below.weirdness()) {
+                            return "climate changes with height" + atBlock(blockX, quartY, blockZ);
+                        }
+                        if (above.depth() > below.depth()) {
+                            return "depth rises with height" + atBlock(blockX, quartY, blockZ);
+                        }
+                        below = above;
+                    }
+                }
+            }
+            return null;
+        }
+    
+        private static String atBlock(int blockX, int quartY, int blockZ) {
+            return " at block (" + blockX + ", " + QuartPos.toBlock(quartY) + ", " + blockZ + ")";
+        }
 
     
 }
