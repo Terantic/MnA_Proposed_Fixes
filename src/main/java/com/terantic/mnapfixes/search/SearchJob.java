@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Set;
 
 import com.mojang.datafixers.util.Pair;
+
+import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.mixin.ChunkGeneratorAccessor;
 
 import net.minecraft.core.BlockPos;
@@ -16,7 +18,7 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
 
 public class SearchJob {
 
-    public enum Status {RUNNING, FOUND, NOT_FOUND }
+    public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED }
 
     private final ServerLevel level;
     private final Set<Holder<Structure>> structures;
@@ -30,6 +32,9 @@ public class SearchJob {
     private int candidates;
     private int confirmations;
     private long confirmNanos;
+    private int steps;
+    private long workNanos;
+    private long longestStepNanos;
 
     // The engine covers a structure with exactly one random-spread placement; anything else stays with vanilla.
     // Return that placement, or null.
@@ -54,19 +59,29 @@ public class SearchJob {
     }
     
     // Check candidates until the budget is spent or the search ends.  Always checks at least one, so every
-    // call makes progress; a single expensivecandidate can overrun the budget.
+    // call makes progress; a single expensivecandidate can overrun the budget. An exception ends the search
+    // as FAILED instead of escaping into the caller's ticks.
     public Status step(long budgetNanos) {
         long start = System.nanoTime();
-        while (status == Status.RUNNING) {
-            if (!rings.hasNext()) {
-                status = Status.NOT_FOUND;
-            } else {
-                checkCandidate(rings.next().chunk());
-                if (System.nanoTime() - start >= budgetNanos) {
-                    break;
+        try {
+            while (status == Status.RUNNING) {
+                if (!rings.hasNext()) {
+                    status = Status.NOT_FOUND;
+                } else {
+                    checkCandidate(rings.next().chunk());
+                    if (System.nanoTime() - start >= budgetNanos) {
+                        break;
+                    }
                 }
             }
+        } catch (RuntimeException e) {
+            MNapBase.LOGGER.error("SearchJob: search failed after {} candidates", candidates, e);
+            status = Status.FAILED;
         }
+        long elapsed = System.nanoTime() - start;
+        steps++;
+        workNanos += elapsed;
+        longestStepNanos = Math.max(longestStepNanos, elapsed);
         return status;
     }
 
@@ -111,6 +126,18 @@ public class SearchJob {
 
     public long confirmNanos() {
         return confirmNanos;
+    }
+
+    public int steps() {
+        return steps;
+    }
+
+    public long workNanos() {
+        return workNanos;
+    }
+
+    public long longestStepNanos() {
+        return longestStepNanos;
     }
     
 }

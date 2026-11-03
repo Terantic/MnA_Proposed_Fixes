@@ -15,6 +15,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.RingIterator;
 import com.terantic.mnapfixes.search.SearchJob;
+import com.terantic.mnapfixes.search.SearchScheduler;
 import com.terantic.mnapfixes.search.RegionSnapshot;
 import com.terantic.mnapfixes.search.BiomePrecheck;
 import com.terantic.mnapfixes.search.CandidateCheck;
@@ -76,11 +77,18 @@ public class BenchCommand {
                     .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
                         .executes(BenchCommand::search))));
 
+        LiteralArgumentBuilder<CommandSourceStack> searchPaced = Commands.literal("searchpaced")
+            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                    .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
+                        .executes(BenchCommand::searchPaced))));
+        
         event.getDispatcher().register(Commands.literal("mnapfixes")
                         .requires(src -> src.hasPermission(2))
                         .then(bench)
                         .then(ringtest)
-                        .then(search));
+                        .then(search)
+                        .then(searchPaced));
                                 
     }
 
@@ -477,6 +485,43 @@ public class BenchCommand {
                 + longestNanos / 1_000_000 + " ms | setup " + setupMs + " ms, total " + totalMs + " ms";
         MNapBase.LOGGER.info("bench: {}", summary);
         ctx.getSource().sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int searchPaced(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        int rings = IntegerArgumentType.getInteger(ctx, "rings");
+        int budgetMs = IntegerArgumentType.getInteger(ctx, "budgetMs");
+        CommandSourceStack source = ctx.getSource();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        ServerLevel level = source.getLevel();
+
+        RandomSpreadStructurePlacement placement = SearchJob.soleRandomSpread(level, structure);
+        if (placement == null) {
+            source.sendFailure(Component.literal("searchpaced: " + structure.key().location()
+                    + " is not a single random-spread placement; vanilla handles it"));
+            return 0;
+        }
+
+        String name = "paced search " + structure.key().location() + " from " + origin.toShortString() + ", "
+                + rings + " rings, budget " + budgetMs + " ms";
+        long startNanos = System.nanoTime();
+        int startTick = level.getServer().getTickCount();
+        SearchJob job = new SearchJob(level, structure, placement, origin, rings, false);
+        SearchScheduler.start(job, budgetMs * 1_000_000L, done -> {
+            int ticks = level.getServer().getTickCount() - startTick;
+            long wallMs = (System.nanoTime() - startNanos) / 1_000_000;
+            String found = done.status() == SearchJob.Status.FOUND ? " at " + done.result().toShortString() : "";
+            String summary = name + ": " + done.status() + found 
+            + " | " + done.candidates() + " candidates, " + done.confirmations() + " confirmations | "
+            + done.steps() + " steps over " + ticks + " ticks, longest "
+            + done.longestStepNanos() / 1_000_000 + " ms | work " + done.workNanos() / 1_000_000
+            + " ms, wall " + wallMs + " ms";
+        MNapBase.LOGGER.info("bench: {}", summary);
+        source.sendSuccess(() -> Component.literal(summary), false);
+        });
+        MNapBase.LOGGER.info("bench: {} started:", name);
+        source.sendSuccess(() -> Component.literal(name+ ": started"), false);
         return Command.SINGLE_SUCCESS;
     }
 }

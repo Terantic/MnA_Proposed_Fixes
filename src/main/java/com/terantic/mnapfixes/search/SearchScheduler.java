@@ -1,0 +1,61 @@
+package com.terantic.mnapfixes.search;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.function.Consumer;
+
+import com.terantic.mnapfixes.MNapBase;
+
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+// Runs search jobs a slice at a time: each job gets one step at the end of every server tick.
+@Mod.EventBusSubscriber(modid = MNapBase.MODID)
+public class SearchScheduler {
+
+    private record Entry(SearchJob job, long budgetNanos, Consumer<SearchJob> onDone) {}
+
+    // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
+    private static final List<Entry> running = new ArrayList<>();
+
+    public static void start(SearchJob job, long budgetNanos, Consumer<SearchJob> onDone) {
+        running.add(new Entry(job, budgetNanos, onDone));
+    }
+
+    @SubscribeEvent 
+    public static void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || running.isEmpty()) {
+            return;
+        }
+        List<Entry> finished = new ArrayList<>();
+        Iterator<Entry> iterator = running.iterator();
+        while (iterator.hasNext()) {
+            Entry entry = iterator.next();
+            if (entry.job().step(entry.budgetNanos()) != SearchJob.Status.RUNNING) {
+                iterator.remove();
+                finished.add(entry);
+            }
+        }
+        // Callbacks run after the loop, so one may start a new job without disturbing the iteration
+        for (Entry entry : finished) {
+            try {
+                entry.onDone().accept(entry.job());
+            } catch (RuntimeException e) {
+                MNapBase.LOGGER.error("SearchScheduler: completion callback failed", e);
+            }
+        }
+    }
+
+    // Jobs hold their ServerLevel.  In single-player the next world reuses this static list, so empty it here.
+    @SubscribeEvent 
+    public static void onServerStopping(ServerStoppingEvent event) {
+        if (!running.isEmpty()) {
+            MNapBase.LOGGER.info("SearchScheduler: dropping {} unfinished search(es)", running.size());
+            running.clear();
+        }
+    }
+    
+}
