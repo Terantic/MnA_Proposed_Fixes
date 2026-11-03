@@ -46,7 +46,7 @@ public class BiomePrecheck {
         this.structure = structure;
         this.biomeSource = level.getChunkSource().getGenerator().getBiomeSource();
         this.sampler = level.getChunkSource().randomState().sampler();
-        this.quartY = QuartPos.fromBlock(level.getMaxBuildHeight() - 4);
+        this.quartY = topQuartY(level);
 
         Integer found = SAMPLE_OFFSET.get(structure.type());
         String problem;
@@ -57,7 +57,7 @@ public class BiomePrecheck {
             this.offset = found;
             problem = checkDepthLayout(biomeSource, structure);
             if (problem == null) {
-                problem = checkClimateShape(level, sampler, quartY);
+                problem = LevelCache.climateProblem(level);
             }
         }
         this.applies = problem == null;
@@ -117,8 +117,11 @@ public class BiomePrecheck {
 
     // Spot check behind the depth rule.  At a 4 x 4 grid of columents 4096 blocks apart, from the bottom of the
     // world up to the top sample: the other five climate values must not change, and the depth must never rise.
-    // Returns null when every column passes, otherweise where it failed.
-    private static String checkClimateShape(ServerLevel level, Climate.Sampler sampler, int topQuartY) {
+    // Returns null when every column passes, otherwise where it failed.  Runs once per level per session
+    // through LevelCache.
+    static String checkClimateShape(ServerLevel level) {
+        Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
+        int topQuartY = topQuartY(level);
         int bottomQuartY = QuartPos.fromBlock(level.getMinBuildHeight());
         for (int i = 0; i < 4; i++) {
             for (int j = 0; j < 4; j++) {
@@ -148,6 +151,9 @@ public class BiomePrecheck {
     
         private static String atBlock(int blockX, int quartY, int blockZ) {
             return " at block (" + blockX + ", " + QuartPos.toBlock(quartY) + ", " + blockZ + ")";
+        }
+        private static int topQuartY(ServerLevel level) {
+            return QuartPos.fromBlock(level.getMaxBuildHeight() - 4);
         }
 
     

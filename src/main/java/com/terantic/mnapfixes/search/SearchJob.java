@@ -54,7 +54,7 @@ public class SearchJob {
         this.skipKnown = skipKnown;
         long seed = level.getChunkSource().getGeneratorState().getLevelSeed();
         this.rings = new RingIterator(placement, seed, origin, maxRing);
-        this.check = new CandidateCheck(level, structure.value(), placement, new RegionSnapshot(level),
+        this.check = new CandidateCheck(level, structure.value(), placement, LevelCache.snapshot(level),
                 new BiomePrecheck(level, structure.value()), skipKnown);
     }
     
