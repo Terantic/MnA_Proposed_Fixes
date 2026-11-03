@@ -1,10 +1,15 @@
 package com.terantic.mnapfixes.debug;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 import com.mojang.datafixers.util.Pair;
 import com.mojang.brigadier.Command;
@@ -26,6 +31,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceKeyArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.QuartPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
@@ -62,34 +68,50 @@ public class BenchCommand {
         MNapBase.LOGGER.info("Registering MNapFixes Debug Commands");
 
         LiteralArgumentBuilder<CommandSourceStack> bench = Commands.literal("bench")
-            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
-                .then(Commands.argument("rings",IntegerArgumentType.integer(0, 30))
-                    .executes(BenchCommand::run)));
-        
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 30))
+                                .executes(BenchCommand::run)));
+
         LiteralArgumentBuilder<CommandSourceStack> ringtest = Commands.literal("ringtest")
-            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
-                .then(Commands.argument("rings", IntegerArgumentType.integer(0,100))
-                    .executes(BenchCommand::ringTest)));
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                                .executes(BenchCommand::ringTest)));
 
         LiteralArgumentBuilder<CommandSourceStack> search = Commands.literal("search")
-            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
-                .then(Commands.argument("rings", IntegerArgumentType.integer(0,100))
-                    .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
-                        .executes(BenchCommand::search))));
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                                .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
+                                        .executes(BenchCommand::search))));
 
         LiteralArgumentBuilder<CommandSourceStack> searchPaced = Commands.literal("searchpaced")
-            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
-                .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
-                    .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
-                        .executes(BenchCommand::searchPaced))));
-        
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                                .then(Commands.argument("budgetMs", IntegerArgumentType.integer(1, 1000))
+                                        .executes(BenchCommand::searchPaced))));
+
+        LiteralArgumentBuilder<CommandSourceStack> parity = Commands.literal("parity")
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                                .executes(BenchCommand::parity)));
+
+        LiteralArgumentBuilder<CommandSourceStack> skipKnown = Commands.literal("skipknown")
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                                .then(Commands.argument("count", IntegerArgumentType.integer(1,10))
+                                        .then(Commands.literal("engine")
+                                                .executes(ctx -> runSkipKnown(ctx, true)))
+                                        .then(Commands.literal("vanilla")
+                                                .executes(ctx -> runSkipKnown(ctx, false))))));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
-                        .requires(src -> src.hasPermission(2))
-                        .then(bench)
-                        .then(ringtest)
-                        .then(search)
-                        .then(searchPaced));
-                                
+                .requires(src -> src.hasPermission(2))
+                .then(bench)
+                .then(parity)
+                .then(ringtest)
+                .then(search)
+                .then(searchPaced)
+                .then(skipKnown));
+
     }
 
     private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
@@ -142,8 +164,8 @@ public class BenchCommand {
         long snapStart = System.nanoTime();
         tally.snapshot = new RegionSnapshot(level);
         MNapBase.LOGGER.info("bench: region snapshot: {} regions with data, built {} us",
-            tally.snapshot.size(), (System.nanoTime() - snapStart) / 1000);
-        
+                tally.snapshot.size(), (System.nanoTime() - snapStart) / 1000);
+
         long precheckStart = System.nanoTime();
         tally.precheck = new BiomePrecheck(level, structure.value());
         MNapBase.LOGGER.info("bench: biome pre-check {}: {} (built {} us)", tally.precheck.applies() ? "on" : "off",
@@ -151,8 +173,8 @@ public class BenchCommand {
 
         BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
         if (source instanceof MultiNoiseBiomeSource multiNoise) {
-            Climate.ParameterList<Holder<Biome>> parameters = 
-                    ((MultiNoiseBiomeSourceAccessor) multiNoise).mnapfixes$parameters();
+            Climate.ParameterList<Holder<Biome>> parameters = ((MultiNoiseBiomeSourceAccessor) multiNoise)
+                    .mnapfixes$parameters();
             Map<Climate.Parameter, int[]> depths = new LinkedHashMap<>();
             for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : parameters.values()) {
                 int[] counts = depths.computeIfAbsent(entry.getFirst().depth(), d -> new int[2]);
@@ -162,11 +184,11 @@ public class BenchCommand {
                 }
             }
             MNapBase.LOGGER.info("bench: biome table: {} entries, {} depth ranges",
-                parameters.values().size(), depths.size());
+                    parameters.values().size(), depths.size());
             depths.forEach((depth, counts) -> MNapBase.LOGGER.info(
-                "bench:    depth [{}, {}]: {} entries, {} for this structure",
-                Climate.unquantizeCoord(depth.min()), Climate.unquantizeCoord(depth.max()),
-                counts[0], counts[1]));
+                    "bench:    depth [{}, {}]: {} entries, {} for this structure",
+                    Climate.unquantizeCoord(depth.min()), Climate.unquantizeCoord(depth.max()),
+                    counts[0], counts[1]));
         } else {
             MNapBase.LOGGER.info("bench biome source {} is not climate-based", source.getClass().getSimpleName());
         }
@@ -194,12 +216,13 @@ public class BenchCommand {
 
         long scanAvgMicros = tally.candidates == 0 ? 0 : tally.scanNanos / 1000 / tally.candidates;
         long regionAvgNanos = tally.candidates == 0 ? 0 : tally.regionNanos / tally.candidates;
-        MNapBase.LOGGER.info("bench: saved-data scan avg {} us ({} with data), region file check avg {} us ({} with data)",
-            scanAvgMicros, tally.savedChunks, regionAvgNanos, tally.regionsWithData);
-        
+        MNapBase.LOGGER.info(
+                "bench: saved-data scan avg {} us ({} with data), region file check avg {} us ({} with data)",
+                scanAvgMicros, tally.savedChunks, regionAvgNanos, tally.regionsWithData);
+
         long snapshotAvgNanos = tally.candidates == 0 ? 0 : tally.snapshotNanos / tally.candidates;
         MNapBase.LOGGER.info("bench: snapshot lookup avg {} ns, mismatches with the file check {}",
-            snapshotAvgNanos, tally.snapshotMismatches);
+                snapshotAvgNanos, tally.snapshotMismatches);
 
         for (int i = 0; i < SAMPLE_YS.length; i++) {
             MNapBase.LOGGER.info("bench: A @ Y={}: rejected {}, false rejects {}",
@@ -207,14 +230,14 @@ public class BenchCommand {
         }
         MNapBase.LOGGER.info("bench: A @ all five (reject only if none match): rejected {}, false rejects {}",
                 tally.aAllRejects, tally.aAllFalseRejects);
-        
+
         MNapBase.LOGGER.info("bench: pre-check rejected {}, false rejects {}",
-            tally.precheckRejects, tally.precheckFalseRejects);
-        
+                tally.precheckRejects, tally.precheckFalseRejects);
+
         MNapBase.LOGGER.info("bench: pipeline total {} ms, false rejects {}",
-            tally.pipelineNanos / 1_000_000, tally.pipelineFalseRejects);
+                tally.pipelineNanos / 1_000_000, tally.pipelineFalseRejects);
         MNapBase.LOGGER.info("bench: pipeline results {} = {}",
-            Arrays.toString(CandidateCheck.Result.values()), Arrays.toString(tally.results));
+                Arrays.toString(CandidateCheck.Result.values()), Arrays.toString(tally.results));
 
         if (structure.value() instanceof SinglePieceStructure) {
             MNapBase.LOGGER.info("bench: B (middle column first): rejected {}, false rejects {}",
@@ -246,7 +269,7 @@ public class BenchCommand {
         int total = 0;
 
         RingIterator iterator = new RingIterator(spread, levelSeed, origin, rings);
-        while (iterator.hasNext()){
+        while (iterator.hasNext()) {
             RingIterator.Candidate candidate = iterator.next();
             ChunkPos chunk = candidate.chunk();
             perRing[candidate.ring()]++;
@@ -256,7 +279,7 @@ public class BenchCommand {
                 MNapBase.LOGGER.info("bench:    ring {} #{} chunk {} = block ({}, {}) accepted={} h={}",
                         candidate.ring(), candidate.indexInRing(), chunk, chunk.getMinBlockX(), chunk.getMinBlockZ(),
                         check.accepted(), check.height());
-            }            
+            }
         }
 
         for (int ring = 0; ring <= rings; ring++) {
@@ -365,15 +388,15 @@ public class BenchCommand {
             if (inSnapshot != regionHasData) {
                 tally.snapshotMismatches++;
                 MNapBase.LOGGER.info("bench:    snapshot mismatch: chunk {} file check={} snapshot={}",
-                    chunk, regionHasData, inSnapshot);
+                        chunk, regionHasData, inSnapshot);
             }
             tally.regionsWithData++;
         }
 
         CollectFields fields = new CollectFields(
-            new FieldSelector(IntTag.TYPE, "DataVersion"),
-            new FieldSelector("Level", "Structures", CompoundTag.TYPE, "Starts"),
-            new FieldSelector("structures", CompoundTag.TYPE, "starts"));
+                new FieldSelector(IntTag.TYPE, "DataVersion"),
+                new FieldSelector("Level", "Structures", CompoundTag.TYPE, "Starts"),
+                new FieldSelector("structures", CompoundTag.TYPE, "starts"));
         start = System.nanoTime();
         level.getChunkSource().chunkScanner().scanChunk(chunk, fields).join();
         tally.scanNanos += System.nanoTime() - start;
@@ -459,7 +482,7 @@ public class BenchCommand {
         RandomSpreadStructurePlacement placement = SearchJob.soleRandomSpread(level, structure);
         if (placement == null) {
             ctx.getSource().sendFailure(Component.literal("search: " + structure.key().location()
-                + " is not a single random-spread placement; vanilla handles it"));
+                    + " is not a single random-spread placement; vanilla handles it"));
             return 0;
         }
 
@@ -512,16 +535,135 @@ public class BenchCommand {
             int ticks = level.getServer().getTickCount() - startTick;
             long wallMs = (System.nanoTime() - startNanos) / 1_000_000;
             String found = done.status() == SearchJob.Status.FOUND ? " at " + done.result().toShortString() : "";
-            String summary = name + ": " + done.status() + found 
-            + " | " + done.candidates() + " candidates, " + done.confirmations() + " confirmations | "
-            + done.steps() + " steps over " + ticks + " ticks, longest "
-            + done.longestStepNanos() / 1_000_000 + " ms | work " + done.workNanos() / 1_000_000
-            + " ms, wall " + wallMs + " ms";
-        MNapBase.LOGGER.info("bench: {}", summary);
-        source.sendSuccess(() -> Component.literal(summary), false);
+            String summary = name + ": " + done.status() + found
+                    + " | " + done.candidates() + " candidates, " + done.confirmations() + " confirmations | "
+                    + done.steps() + " steps over " + ticks + " ticks, longest "
+                    + done.longestStepNanos() / 1_000_000 + " ms | work " + done.workNanos() / 1_000_000
+                    + " ms, wall " + wallMs + " ms";
+            MNapBase.LOGGER.info("bench: {}", summary);
+            source.sendSuccess(() -> Component.literal(summary), false);
         });
         MNapBase.LOGGER.info("bench: {} started:", name);
-        source.sendSuccess(() -> Component.literal(name+ ": started"), false);
+        source.sendSuccess(() -> Component.literal(name + ": started"), false);
         return Command.SINGLE_SUCCESS;
+    }
+
+    private static int parity(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        int rings = IntegerArgumentType.getInteger(ctx, "rings");
+        CommandSourceStack source = ctx.getSource();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        ServerLevel level = source.getLevel();
+        String name = "parity " + structure.key().location() + " from " + origin.toShortString() + ", " + rings
+                + " rings";
+
+        RandomSpreadStructurePlacement placement = SearchJob.soleRandomSpread(level, structure);
+        if (placement == null) {
+            source.sendFailure(Component.literal(name + ": not a single random-spread placement; vanilla handles it"));
+            return 0;
+        }
+
+        // Engine first, so it is the one that meets uncomfirmed chunks; vanilla then
+        // checks its answer.
+        int filesBefore = countRegionFiles(level);
+        long start = System.nanoTime();
+        SearchJob job = new SearchJob(level, structure, placement, origin, rings, false);
+        SearchJob.Status status;
+        do {
+            status = job.step(50_000_000L);
+        } while (status == SearchJob.Status.RUNNING);
+        long engineMs = (System.nanoTime() - start) / 1_000_000;
+        int engineFiles = countRegionFiles(level) - filesBefore;
+        BlockPos engine = status == SearchJob.Status.FOUND ? job.result() : null;
+
+        start = System.nanoTime();
+        Pair<BlockPos, Holder<Structure>> found = level.getChunkSource().getGenerator()
+                .findNearestMapStructure(level, HolderSet.direct(structure), origin, rings, false);
+        long vanillaMs = (System.nanoTime() - start) / 1_000_000;
+        int vanillaFiles = countRegionFiles(level) - filesBefore;
+        BlockPos vanilla = found == null ? null : found.getFirst();
+
+        boolean match = Objects.equals(engine, vanilla);
+        String summary = name + ": " + (match ? "MATCH" : "MISMATCH")
+                + " | engine " + status + " " + describe(engine) + " in " + engineMs + " ms, "
+                + job.confirmations() + " confirmations, " + engineFiles + " new region files"
+                + " | vanilla " + describe(vanilla) + " in " + vanillaMs + "ms, " + vanillaFiles + " new region files";
+        if (match) {
+            MNapBase.LOGGER.info("bench: {}", summary);
+        } else {
+            MNapBase.LOGGER.warn("bench: {}", summary);
+        }
+        source.sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static String describe(BlockPos pos) {
+        return pos == null ? "none" : pos.toShortString();
+    }
+
+    // Region files of any size in this dimension's folder. The difference before
+    // and after a search is how many
+    // files it created (vanilla's saved-data check creates an empty one for each
+    // region it looks into).
+    private static int countRegionFiles(ServerLevel level) {
+        Path regionDir = DimensionType.getStorageFolder(level.dimension(),
+                level.getServer().getWorldPath(LevelResource.ROOT)).resolve("region");
+        if (!Files.isDirectory(regionDir)) {
+            return 0;
+        }
+        try (Stream<Path> files = Files.list(regionDir)) {
+            return (int) files.count();
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
+    // Runs 'count' skip-known searches in a row from one spot.  Each hit claims its start, so the next search
+    // skips it.  Compare the lists from two copies of one world: one run with the engine; one with vanilla.
+    private static int runSkipKnown(CommandContext<CommandSourceStack> ctx, boolean useEngine)
+            throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        int rings = IntegerArgumentType.getInteger(ctx, "rings");
+        int count = IntegerArgumentType.getInteger(ctx, "count");
+        CommandSourceStack source = ctx.getSource();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        ServerLevel level = source.getLevel();
+        String name = "skipknown " + (useEngine ? "engine" : "vanilla") + " " + structure.key().location()
+                + " from " + origin.toShortString() + ", " + rings + " rings";
+        
+        RandomSpreadStructurePlacement placement = SearchJob.soleRandomSpread(level, structure);
+        if (placement == null) {
+            source.sendFailure(Component.literal(name + ": not a single random-spread placement; vanilla handles it"));
+            return 0;
+        }
+
+        List<String> results = new ArrayList<>();
+        long start = System.nanoTime();
+        for (int i = 0; i < count; i++) {
+            BlockPos found;
+            if (useEngine) {
+                SearchJob job = new SearchJob(level, structure, placement, origin, rings, true);
+                SearchJob.Status status;
+                do {
+                    status = job.step(50_000_000L);
+                } while (status == SearchJob.Status.RUNNING);
+                found = status == SearchJob.Status.FOUND ? job.result() : null;
+            } else {
+                Pair<BlockPos, Holder<Structure>> pair = level.getChunkSource().getGenerator()
+                        .findNearestMapStructure(level, HolderSet.direct(structure), origin, rings, true);
+                found = pair == null ? null : pair.getFirst();
+            }
+            results.add(describe(found));
+            if (found == null) {
+                break;
+            }
+        }
+        long totalMs = (System.nanoTime() - start) / 1_000_000;
+
+        String summary = name + ": " + String.join(" ; ", results) + " | " + totalMs + " ms";
+        MNapBase.LOGGER.info("bench {}", summary);
+        source.sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+        
     }
 }

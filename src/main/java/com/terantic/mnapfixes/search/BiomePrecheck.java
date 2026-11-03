@@ -115,7 +115,7 @@ public class BiomePrecheck {
         return "[" + Climate.unquantizeCoord(range.min()) + ", " + Climate.unquantizeCoord(range.max()) + "]";
     }
 
-    // Spot check behind the depth rule.  At a 4 x 4 grid of columents 4096 blocks apart, from the bottom of the
+    // Spot check behind the depth rule.  At a 4 x 4 grid of columns 4096 blocks apart, from the bottom of the
     // world up to the top sample: the other five climate values must not change, and the depth must never rise.
     // Returns null when every column passes, otherwise where it failed.  Runs once per level per session
     // through LevelCache.
@@ -138,23 +138,23 @@ public class BiomePrecheck {
                             || above.erosion() != below.erosion()
                             || above.weirdness() != below.weirdness()) {
                             return "climate changes with height" + atBlock(blockX, quartY, blockZ);
-                        }
-                        if (above.depth() > below.depth()) {
-                            return "depth rises with height" + atBlock(blockX, quartY, blockZ);
-                        }
-                        below = above;
                     }
+                    if (above.depth() > below.depth()) {
+                        return "depth rises with height" + atBlock(blockX, quartY, blockZ);
+                    }
+                    below = above;
                 }
             }
-            return null;
         }
+        return null;
+    }
     
-        private static String atBlock(int blockX, int quartY, int blockZ) {
-            return " at block (" + blockX + ", " + QuartPos.toBlock(quartY) + ", " + blockZ + ")";
-        }
-        private static int topQuartY(ServerLevel level) {
-            return QuartPos.fromBlock(level.getMaxBuildHeight() - 4);
-        }
+    private static String atBlock(int blockX, int quartY, int blockZ) {
+        return " at block (" + blockX + ", " + QuartPos.toBlock(quartY) + ", " + blockZ + ")";
+    }
+    private static int topQuartY(ServerLevel level) {
+        return QuartPos.fromBlock(level.getMaxBuildHeight() - 4);
+    }
 
     
 }
