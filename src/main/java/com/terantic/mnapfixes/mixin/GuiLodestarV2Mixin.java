@@ -1,6 +1,7 @@
 package com.terantic.mnapfixes.mixin;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -8,11 +9,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mna.gui.block.GuiLodestarV2;
 import com.mna.gui.widgets.lodestar.LodestarGroup;
 import com.mna.gui.widgets.lodestar.LodestarNode;
+import com.mojang.blaze3d.platform.Window;
 import com.terantic.mnapfixes.MNapBase;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 
 @Mixin(value = GuiLodestarV2.class, remap = false)
@@ -23,6 +29,13 @@ public abstract class GuiLodestarV2Mixin {
 
     @Shadow 
     private List<LodestarGroup> nodeGroups;
+
+    @Shadow 
+    abstract Optional<GuiEventListener> getNodeAt(double mouseX, double mouseY);
+
+    private static double mnapfixes$toNodeSpace(double screenCoord) {
+        return (int) (screenCoord / GuiLodestarV2.Zoom);
+    }
 
     @Inject(method = "recenterView", at = @At("HEAD"), cancellable = true)
     private void mnapfixes$recenterOnStage(CallbackInfo ci) {
@@ -72,5 +85,34 @@ public abstract class GuiLodestarV2Mixin {
         }
 
         ci.cancel();
+    }
+    @WrapOperation(
+    method = "renderNodes",
+    at = @At(value = "INVOKE",
+            target = "Lcom/mna/gui/block/GuiLodestarV2;getChildAt(DD)Ljava/util/Optional;",
+            remap = true))
+    private Optional<GuiEventListener> mnapfixes$previewNodeAt(GuiLodestarV2 screen, double mouseX, double mouseY,
+            Operation<Optional<GuiEventListener>> original ) {
+                return getNodeAt(mnapfixes$toNodeSpace(mnapfixes$exactMouseX()), mnapfixes$toNodeSpace(mnapfixes$exactMouseY()));
+    }
+    @WrapOperation(
+        method = "renderNodes",
+        at = @At(value = "INVOKE",
+                 target = "Lcom/mna/gui/widgets/lodestar/LodestarNode;getSubWidgetAt(DD)I"))
+    private int mnapfixes$previewPinAt(LodestarNode node, double mouseX, double mouseY,
+            Operation<Integer> original) {
+                return original.call(node, mnapfixes$toNodeSpace(mnapfixes$exactMouseX()), mnapfixes$toNodeSpace(mnapfixes$exactMouseY()));
+    }
+
+    private static double mnapfixes$exactMouseX() {
+        Minecraft mc = Minecraft.getInstance();
+        Window window = mc.getWindow();
+        return mc.mouseHandler.xpos() * (double) window.getGuiScaledWidth() / (double) window.getScreenWidth();
+    }
+
+    private static double mnapfixes$exactMouseY() {
+        Minecraft mc = Minecraft.getInstance();
+        Window window = mc.getWindow();
+        return mc.mouseHandler.ypos() * (double) window.getGuiScaledHeight() / (double) window.getScreenHeight();
     }
 }
