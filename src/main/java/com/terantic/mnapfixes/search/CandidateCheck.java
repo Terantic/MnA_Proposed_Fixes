@@ -31,10 +31,13 @@ public class CandidateCheck {
             }
     
     public Result check(ChunkPos chunk) {
-        if (!placement.isStructureChunk(state, chunk.x, chunk.z)) {
+        // Both shortcuts describe what today's worldgen *would* build.  Saved data may come from
+        // older worldgen, and vanilla reads it first, so regions with data go straight to vanilla.
+        boolean savedData = snapshot.mayHaveSavedData(chunk);
+        if (!savedData && !placement.isStructureChunk(state, chunk.x, chunk.z)) {
             return Result.REJECTED_BY_PLACEMENT;
         }
-        if (precheck.applies() && !snapshot.mayHaveSavedData(chunk) && precheck.rejects(chunk)) {
+        if (!savedData && precheck.applies() && !snapshot.mayHaveSavedData(chunk) && precheck.rejects(chunk)) {
             return Result.REJECTED_BY_BIOME;
         }
         StructureCheckResult vanilla = level.structureManager().checkStructurePresence(chunk, structure, skipKnown);

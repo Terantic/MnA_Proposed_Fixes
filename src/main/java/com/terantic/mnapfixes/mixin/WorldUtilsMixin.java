@@ -10,6 +10,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mna.rituals.effects.WorldUtils;
 import com.mojang.datafixers.util.Pair;
 import com.terantic.mnapfixes.MNapBase;
+import com.terantic.mnapfixes.search.SearchJob;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -41,6 +42,28 @@ public abstract class WorldUtilsMixin {
         ChunkGenerator generator, ServerLevel level, HolderSet<Structure> structures,
         BlockPos origin, int radius, boolean skipKnown,
         Operation<Pair<BlockPos, Holder<Structure>>> original) {
+            String refusal = SearchJob.refusal(level, structures);
+            MNapBase.LOGGER.info("locate route: {}, radius {}",
+                refusal == null ? "engine" : "vanilla (" + refusal + ")",
+                radius);
+
+            if (refusal == null) {
+                // Engine run goes here.  Guarded by the cap defined in SearchJob currently.
+                Holder<Structure> structure = structures.get(0);
+                SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
+                    origin, radius, skipKnown);
+                long engineStart = System.nanoTime();
+                SearchJob.Status status = job.step(SearchJob.SYNC_CAP_NANOS);
+                long engineMs = (System.nanoTime() - engineStart) / 1_000_000;
+
+                MNapBase.LOGGER.info("engine: {} in {} ms, {} candidates, {} confirmations, result={}",
+                    status == SearchJob.Status.RUNNING ? "CAP REACHED" : status,
+                    engineMs, job.candidates(), job.confirmations(),
+                    status == SearchJob.Status.FOUND ? job.result() : "none");
+                
+                return status == SearchJob.Status.FOUND ? Pair.of(job.result(), structure) : null;
+            }
+            
             long start = System.nanoTime();
             Pair<BlockPos, Holder<Structure>> result = original.call(generator, level, structures, origin, radius, skipKnown);
             long elapsedMs = (System.nanoTime() - start) / 1_000_000;

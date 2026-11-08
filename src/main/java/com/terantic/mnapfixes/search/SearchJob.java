@@ -10,6 +10,7 @@ import com.terantic.mnapfixes.mixin.ChunkGeneratorAccessor;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -17,6 +18,9 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
 public class SearchJob {
+
+    // Hard coded: longest possible search a single thread may hold.  Temp value
+    public static final long SYNC_CAP_NANOS = 5_000_000_000L;
 
     public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED }
 
@@ -42,6 +46,20 @@ public class SearchJob {
         List<StructurePlacement> placements = level.getChunkSource().getGeneratorState().getPlacementsForStructure(structure);
         if (placements.size() == 1 && placements.get(0) instanceof RandomSpreadStructurePlacement spread) {
             return spread;
+        }
+        return null;
+    }
+
+    // Why the engine can't take this search.  Or null if it can--refused searches go to vanilla unchanged.
+    public static String refusal(ServerLevel level, HolderSet<Structure> structures) {
+        if (!level.getServer().isSameThread()) {
+            return "not on the server thread...";
+        }
+        if (structures.size() != 1) {
+            return structures.size() + " structures in one search.";
+        }
+        if (soleRandomSpread(level, structures.get(0)) == null) {
+            return "not a single random-spread placement...";
         }
         return null;
     }
