@@ -4,7 +4,7 @@
 	"package": "com.terantic.mnapfixes.mixin",
 	"compatibilityLevel": "JAVA_17",
 	"refmap": "mnapfixes.refmap.json",
-	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor", "ChunkGeneratorAccessor"],
+	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor", "ChunkGeneratorAccessor", "CuriosInteropMixin"],
 	"client": ["GuiLodestarV2Mixin"],
 	"injectors": { "defaultRequire": 1 }
 }
