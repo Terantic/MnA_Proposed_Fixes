@@ -21,6 +21,7 @@ public class SearchJob {
 
     // Hard coded: longest possible search a single thread may hold.  Temp value
     public static final long SYNC_CAP_NANOS = 5_000_000_000L;
+    public static final long TICK_BUDGET_NANOS = 10_000_000L;
 
     public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED }
 
