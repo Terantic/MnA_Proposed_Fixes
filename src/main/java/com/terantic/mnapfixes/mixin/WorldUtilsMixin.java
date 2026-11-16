@@ -10,6 +10,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mna.rituals.effects.WorldUtils;
 import com.mojang.datafixers.util.Pair;
 import com.terantic.mnapfixes.MNapBase;
+import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.SearchJob;
 
 import net.minecraft.core.BlockPos;
@@ -42,6 +43,17 @@ public abstract class WorldUtilsMixin {
         ChunkGenerator generator, ServerLevel level, HolderSet<Structure> structures,
         BlockPos origin, int radius, boolean skipKnown,
         Operation<Pair<BlockPos, Holder<Structure>>> original) {
+            // A Ritual of Locating that already searched (paced) hands its answer over: no second search.
+            SearchJob handedOff = LocateHandoff.take(level, origin, structures);
+            if (handedOff != null) {
+                MNapBase.LOGGER.info("locate route: ritual hand-off, {} after {} ticks held, result={}",
+                    handedOff.status(), handedOff.steps(),
+                    handedOff.status() == SearchJob.Status.FOUND ? handedOff.result() : "none");
+                return handedOff.status() == SearchJob.Status.FOUND
+                    ? Pair.of(handedOff.result(), structures.get(0))
+                    : null;
+            }
+
             String refusal = SearchJob.refusal(level, structures);
             MNapBase.LOGGER.info("locate route: {}, radius {}",
                 refusal == null ? "engine" : "vanilla (" + refusal + ")",

@@ -14,6 +14,9 @@ import com.mna.recipes.rituals.RitualRecipe;
 import com.mna.rituals.effects.RitualEffectLocate;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.SearchJob;
+import com.terantic.mnapfixes.search.LocateHandoff;
+import com.terantic.mnapfixes.search.RitualProgress;
+import com.terantic.mnapfixes.visual.RitualVisuals;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -63,6 +66,10 @@ public abstract class RitualMixin {
                         // we're looking 100 rings deep, not skipping over claimed ones, using MnA's own values.
                         mnapfixes$job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
                             self.blockPosition(), 100, false);
+                        if (RitualProgress.resume(self, mnapfixes$job)) {
+                            MNapBase.LOGGER.info("ritual search: resumed at {} candidates, {} ticks held",
+                                mnapfixes$job.candidates(), mnapfixes$job.steps());
+                        }
                     }
                 } catch (RuntimeException e) {
                     MNapBase.LOGGER.error("ritual route: MnA (routing failed)", e);
@@ -70,17 +77,40 @@ public abstract class RitualMixin {
             }
         }
         // HODL THE RITUAL, let the search cook.
-        if (mnapfixes$job != null && mnapfixes$job.status() == SearchJob.Status.RUNNING) {
+        if (mnapfixes$job != null) {
             SearchJob job = mnapfixes$job;
-            if (job.step(SearchJob.TICK_BUDGET_NANOS) == SearchJob.Status.RUNNING) {
-                ci.cancel();
-                return;
+            if (job.status() == SearchJob.Status.RUNNING) {
+                if (job.step(SearchJob.TICK_BUDGET_NANOS) == SearchJob.Status.RUNNING) { 
+                    if (job.steps() < SearchJob.HOLD_LIMIT_TICKS ) {
+                        RitualProgress.save(self, job);
+                        RitualVisuals.progress(job.level(), self.blockPosition(), job);
+                        ci.cancel();
+                        return;
+                }
+                job.giveUp();
             }
-            MNapBase.LOGGER.info("ritual search: {} after {} ticks held, {} ms of work, {} candidates, {} confirmations, longest step {} ms, result={}",
-               job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
-               job.longestStepNanos() / 1_000_000,
-               job.status() == SearchJob.Status.FOUND ? job.result() : "none");
+                MNapBase.LOGGER.info("ritual search: {} after {} ticks held, {} ms of work, {} candidates, {} confirmations, longest step {} ms, result={}",
+                    job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
+                    job.longestStepNanos() / 1_000_000,
+                    job.status() == SearchJob.Status.FOUND ? job.result() : "none");
+                if (job.status() == SearchJob.Status.FOUND) {
+                    RitualVisuals.found(job.level(), self.blockPosition(), job.result());
+                } else if (job.status() != SearchJob.Status.FAILED) {
+                    RitualVisuals.miss(job.level(), self.blockPosition());
+                }
+            }
+            // Search ended, MnA goes next, hand it off!
+            // If it failed, we hand over nothing, then MnA does the locate instead.
+            if (job.status() != SearchJob.Status.FAILED) {
+                LocateHandoff.offer(job);         
+            }
         }
+    }
+
+    // MnA's body has been returned--we no longer need this handoff.  Clean it up.
+    @Inject(method = "logic_processRitual", at = @At("RETURN"))
+    private void mnapfixes$afterProcessRitual(CallbackInfo ci) {
+        LocateHandoff.clear();
     }
 
     // We're looking for the ritual we want.

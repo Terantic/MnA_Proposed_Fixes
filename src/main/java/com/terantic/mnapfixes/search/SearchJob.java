@@ -22,10 +22,14 @@ public class SearchJob {
     // Hard coded: longest possible search a single thread may hold.  Temp value
     public static final long SYNC_CAP_NANOS = 5_000_000_000L;
     public static final long TICK_BUDGET_NANOS = 10_000_000L;
+    public static final int HOLD_LIMIT_TICKS = 2_400;
 
-    public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED }
+    public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED, GAVE_UP }
 
     private final ServerLevel level;
+    private final Holder<Structure> structure;
+    private final BlockPos origin;
+    private final int maxRing;
     private final Set<Holder<Structure>> structures;
     private final RandomSpreadStructurePlacement placement;
     private final boolean skipKnown;
@@ -38,6 +42,7 @@ public class SearchJob {
     private int confirmations;
     private long confirmNanos;
     private int steps;
+    private int ring;
     private long workNanos;
     private long longestStepNanos;
 
@@ -68,6 +73,9 @@ public class SearchJob {
     public SearchJob(ServerLevel level, Holder<Structure> structure, RandomSpreadStructurePlacement placement,
             BlockPos origin, int maxRing, boolean skipKnown) {
         this.level = level;
+        this.structure = structure;
+        this.origin = origin.immutable();
+        this.maxRing = maxRing;
         this.structures = Set.of(structure);
         this.placement = placement;
         this.skipKnown = skipKnown;
@@ -87,7 +95,9 @@ public class SearchJob {
                 if (!rings.hasNext()) {
                     status = Status.NOT_FOUND;
                 } else {
-                    checkCandidate(rings.next().chunk());
+                    RingIterator.Candidate candidate = rings.next();
+                    ring = candidate.ring();
+                    checkCandidate(candidate.chunk());
                     if (System.nanoTime() - start >= budgetNanos) {
                         break;
                     }
@@ -127,6 +137,32 @@ public class SearchJob {
         status = Status.FOUND;
     }
 
+    public void giveUp() {
+        if (status == Status.RUNNING) {
+            status = Status.GAVE_UP; 
+        }
+    }
+
+    public void resume(int checked, int heldTicks) {
+        while (candidates < checked && rings.hasNext()) {
+            ring = rings.next().ring();
+            candidates++;
+        }
+        steps = heldTicks;
+    }
+
+    public ServerLevel level() {
+        return level;
+    }
+
+    public BlockPos origin() {
+        return origin;
+    }
+
+    public Holder<Structure> structure() {
+        return structure;
+    }
+
     public Status status() {
         return status;
     }
@@ -149,6 +185,14 @@ public class SearchJob {
 
     public int steps() {
         return steps;
+    }
+    
+    public int ring() {
+        return ring;
+    }
+
+    public int maxRing() {
+        return maxRing;
     }
 
     public long workNanos() {
