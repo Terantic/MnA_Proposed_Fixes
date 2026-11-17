@@ -10,8 +10,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Stream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.mojang.datafixers.util.Pair;
+import com.mna.spells.SpellAdjuster;
+import com.mna.spells.SpellCaster;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -25,6 +29,7 @@ import com.terantic.mnapfixes.search.RegionSnapshot;
 import com.terantic.mnapfixes.search.BiomePrecheck;
 import com.terantic.mnapfixes.search.CandidateCheck;
 import com.terantic.mnapfixes.mixin.MultiNoiseBiomeSourceAccessor;
+import com.terantic.mnapfixes.mixin.SpellCasterAccessor;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -103,6 +108,14 @@ public class BenchCommand {
                                         .then(Commands.literal("vanilla")
                                                 .executes(ctx -> runSkipKnown(ctx, false))))));
 
+        LiteralArgumentBuilder<CommandSourceStack> adjusters = Commands.literal("adjusters")
+                .executes(BenchCommand::adjusters);
+
+        LiteralArgumentBuilder<CommandSourceStack> adjusterRace = Commands.literal("adjusterrace")
+                .then(Commands.argument("threads", IntegerArgumentType.integer(2,32))
+                        .then(Commands.argument("calls", IntegerArgumentType.integer(1,100000))
+                                .executes(BenchCommand::adjusterRace)));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -110,7 +123,9 @@ public class BenchCommand {
                 .then(ringtest)
                 .then(search)
                 .then(searchPaced)
-                .then(skipKnown));
+                .then(skipKnown)
+                .then(adjusters)
+                .then(adjusterRace));
 
     }
 
@@ -410,6 +425,70 @@ public class BenchCommand {
             tally.vanillaAccepted++;
         }
         return new Check(accepted, h);
+    }
+
+    private static int adjusters(CommandContext<CommandSourceStack> ctx) {
+        int size = SpellCasterAccessor.mnapfixes$getAdjusters().size();
+        String message = "adjusters: " + size + " registered";
+        MNapBase.LOGGER.info(message);
+        ctx.getSource().sendSuccess(() -> Component.literal(message), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int adjusterRace(CommandContext<CommandSourceStack> ctx) {
+        int threads = IntegerArgumentType.getInteger(ctx, "threads");
+        int calls = IntegerArgumentType.getInteger(ctx, "calls");
+        ArrayList<SpellAdjuster> list = SpellCasterAccessor.mnapfixes$getAdjusters();
+        int before = list.size();
+
+        CountDownLatch go = new CountDownLatch(1);
+        AtomicInteger outOfBounds = new AtomicInteger();
+        AtomicInteger otherErrors = new AtomicInteger();
+        Thread[] workers = new Thread[threads];
+
+        for (int t = 0; t < threads; t++) {
+            workers[t] = new Thread(() -> {
+                try {
+                    go.await();
+                } catch (InterruptedException e) {
+                    return;
+                }
+                for (int i = 0; i < calls; i++) {
+                    try {
+                        if (i % 2 == 0)
+                            SpellCaster.registerAdjuster(c -> false, c -> {});
+                        else
+                            SpellCaster.registerAdjuster(c -> false, (spell, caster) -> {});
+                    } catch (ArrayIndexOutOfBoundsException e) {
+                        outOfBounds.incrementAndGet();
+                    } catch (RuntimeException e) {
+                        otherErrors.incrementAndGet();
+                    }
+                }
+            }, "adjusterrace-" + t);
+            workers[t].start();
+        }
+
+        long start = System.nanoTime();
+        go.countDown();
+        try {
+            for (Thread worker : workers)
+                worker.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        int after = list.size();
+        int lost = before + threads * calls - after;
+        SpellCasterAccessor.mnapfixes$setAdjusters(new ArrayList<>(list.subList(0,before)));
+
+        String message = "adjusterrace: " + threads + " threads x " + calls + " calls in " + ms + " ms: "
+                + outOfBounds.get() + " out-of-bounds, " + otherErrors.get() + " other errors, "
+                + lost + " lost adds (size " + before + " -> " + after + "); test entries removed";
+        MNapBase.LOGGER.info(message);
+        ctx.getSource().sendSuccess(() -> Component.literal(message), false);
+        return Command.SINGLE_SUCCESS;
     }
 
     private static int ringTest(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
