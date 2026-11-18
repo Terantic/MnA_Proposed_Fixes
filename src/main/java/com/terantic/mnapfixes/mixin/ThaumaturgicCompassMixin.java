@@ -70,4 +70,21 @@ public abstract class ThaumaturgicCompassMixin {
             MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
         }
     }
+
+    @Inject(method = "search_biome", at = @At("HEAD"), cancellable = true)
+    private static void mnapfixes$onSearchBiome(ServerPlayer player, ItemStack stack, CallbackInfo ci) {
+        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
+            return;
+        }
+        try {
+            MNapBase.LOGGER.info("compass search: {} with {}, key={}, biome, origin={}",
+                player.getGameProfile().getName(), ForgeRegistries.ITEMS.getKey(stack.getItem()),
+                ThaumaturgicCompass.getTrackedID(stack), player.blockPosition());
+            if (CompassSearches.startBiome(player, stack)) {
+                ci.cancel();
+            }
+        } catch (RuntimeException e) {
+            MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
+        }
+    }
 }

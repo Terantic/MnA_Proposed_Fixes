@@ -1,5 +1,7 @@
 package com.terantic.mnapfixes.mixin;
 
+import java.util.function.Predicate;
+
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -18,6 +20,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
@@ -87,5 +90,26 @@ public abstract class WorldUtilsMixin {
             return result;
 
             }
+
+    @WrapOperation(
+        method = "locateBiome(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/core/BlockPos;",
+        at = @At(value = "INVOKE",
+                 target = "Lnet/minecraft/server/level/ServerLevel;findClosestBiome3d(Ljava/util/function/Predicate;Lnet/minecraft/core/BlockPos;III)Lcom/mojang/datafixers/util/Pair;",
+                 remap = true))
+    private static Pair<BlockPos, Holder<Biome>>mnapfixes$timeBiome(
+        ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin,
+        int radius, int horizontalStep, int verticalStep,
+        Operation<Pair<BlockPos, Holder<Biome>>> original) {
+        
+        long start = System.nanoTime();
+        Pair<BlockPos, Holder<Biome>> result = original.call(level, biome, origin, radius, horizontalStep, verticalStep);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+        MNapBase.LOGGER.info("findClosestBiome3d: {} ms, dim={}, origin={}, result={}",
+            elapsedMs, level.dimension().location(), origin,
+            result == null ? "Not found" : result.getFirst());
+        
+        return result;
+        }
     
 }

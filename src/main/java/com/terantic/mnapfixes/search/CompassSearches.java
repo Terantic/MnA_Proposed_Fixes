@@ -20,6 +20,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -35,7 +36,8 @@ public final class CompassSearches {
     private static final String JOB_TAG = "mnapfixes_job";
 
     // What one player's running search is for.
-    private record Running(SearchJob job, UUID jobId, ResourceLocation key, boolean skipKnown) {}
+    private record Running(PacedSearch job, UUID jobId, ResourceLocation key,
+            ThaumaturgicCompass.TrackType type, boolean skipKnown) {}
 
     // One running search per player!  Server thread only--identical to the scheduler
     private static final Map<UUID, Running> running = new HashMap<>();
@@ -61,6 +63,27 @@ public final class CompassSearches {
         return structure;
     }
 
+    // The biome the engine should look for, or null if MnA is handling it.  MnA's own lookup (WorldUtils.locateBiome).
+    public static Biome routeBiome(ServerLevel level, ResourceLocation key) {
+        if (key == null) {
+            MNapBase.LOGGER.info("compass route: MnA (compass has no key)");
+            return null;
+        }
+        Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).get(key);
+        if (biome == null) {
+            MNapBase.LOGGER.info("compass route: MnA ({} is not a biome)", key);
+            return null;
+        }
+        String refusal = BiomeSearchJob.refusal(level);
+        if (refusal != null) {
+            MNapBase.LOGGER.info("compass route: MnA ({}), {}", refusal, key);
+            return null;
+        }
+        MNapBase.LOGGER.info("compass route: engine, biome {}", key);
+        return biome;
+    }
+
+
     // Start a paced search for this compass.  Returns false when MnA owns the search.
     public static boolean start(ServerPlayer player, ItemStack stack, boolean skipKnown) {
         ResourceLocation key = ThaumaturgicCompass.getTrackedID(stack);
@@ -69,28 +92,67 @@ public final class CompassSearches {
         if (structure == null) {
             return false;
         }
+        if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Structure, skipKnown)) {
+            return true;
+        }
+        SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
+                BlockPos.containing(player.position()), 100, skipKnown);
         UUID playerId = player.getUUID();
-        Running previous = running.get(playerId);
-        if (previous != null && hasJob(stack, previous.jobId())
-                && previous.key().equals(key) && previous.skipKnown() == skipKnown) {
-            // Accounting for expected player behavior.
+        UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Structure, skipKnown);
+        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, SearchJob.HOLD_LIMIT_TICKS, 
+            done -> deliver(done, playerId, jobId, key));
+        return true;
+    }
+    
+    // Start a paced biome search for this compass, with MnA's own test and values (WorldUtils.locateBiome).
+    // Returns false when MnA owns the search.
+    public static boolean startBiome(ServerPlayer player, ItemStack stack) {
+        ResourceLocation key = ThaumaturgicCompass.getTrackedID(stack);
+        ServerLevel level = player.serverLevel();
+        Biome biome = routeBiome(level, key);
+        if (biome == null) {
+            return false;
+        }
+        if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Biome, false)) {
+            return true;
+        }
+        BiomeSearchJob job = new BiomeSearchJob(level, holder -> holder.isBound() && holder.get().equals(biome),
+            player.blockPosition(), 6400, 8, 64);
+        UUID playerId = player.getUUID();
+        UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Biome, false);
+        // No tick limit (B2): the end of the spiral is the limit.
+        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, done -> deliverBiome(done, playerId, jobId, key));
+        return true;
+    }
+
+    // D2: the same compass asking for the same search again is ignored, with MnA's "Re-searching...".
+    private static boolean isRepeat(ServerPlayer player, ItemStack stack, ResourceLocation key,
+            ThaumaturgicCompass.TrackType type, boolean skipKnown) {
+        Running previous = running.get(player.getUUID());
+        if (previous != null && hasJob(stack, previous.jobId()) && previous.key().equals(key)
+                && previous.type() == type && previous.skipKnown() == skipKnown) {
             MNapBase.LOGGER.info("compass search: same search already running ({} ticks so far), click ignored",
                 previous.job().steps());
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.searching"));
             return true;
         }
-        SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
-            BlockPos.containing(player.position()), 100, skipKnown);
+        return false;
+    }
+
+    // B4: this search replaces the player's running one, whatever its kind. Tags the compass, remembers
+    // the search, and tells the player; returns the new job ID.
+    private static UUID track(ServerPlayer player, ItemStack stack, PacedSearch job, ResourceLocation key,
+            ThaumaturgicCompass.TrackType type, boolean skipKnown) {
+        Running previous = running.get(player.getUUID());
         if (previous != null) {
             cancel(player, previous);
         }
         UUID jobId = UUID.randomUUID();
         stack.getOrCreateTag().putUUID(JOB_TAG, jobId);
-        running.put(playerId, new Running(job, jobId, key, skipKnown));
+        running.put(player.getUUID(), new Running(job, jobId, key, type, skipKnown));
         player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.searching"));
-        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, SearchJob.HOLD_LIMIT_TICKS, done -> deliver(done, playerId, jobId, key));
-        return true;
-    }
+        return jobId;
+    }        
 
     // Runs once, on the server thread when the schedulre finishes the job.
     private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
@@ -98,7 +160,21 @@ public final class CompassSearches {
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
             job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none");
-        
+        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure);
+    }
+
+    // The same for a biome job.
+    private static void deliverBiome(BiomeSearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
+        MNapBase.LOGGER.info("compass result: biome {} after {} ticks, {} ms of work, {} columns, longest step {} ms, result={}",
+            job.status(), job.steps(), job.workNanos() / 1_000_000, job.columns(),
+            job.longestStepNanos() / 1_000_000,
+            job.status() == SearchJob.Status.FOUND ? job.result() : "none");
+        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome);
+    }
+
+    // Either kind: find the player and the tagged compass, check the result still fits it, and write it.
+    private static void handOver(PacedSearch job, UUID playerId, UUID jobId, ResourceLocation key,
+            ThaumaturgicCompass.TrackType type) {
         Running current = running.get(playerId);
         if (current != null && current.job() == job) {
             running.remove(playerId);
@@ -116,7 +192,7 @@ public final class CompassSearches {
         }
         stack.getTag().remove(JOB_TAG);
         // Stale-result guard: the compass may track something else by now (Traveller's Compass slot switch).
-        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure
+        if (ThaumaturgicCompass.getTrackType(stack) != type
                 || !key.equals(ThaumaturgicCompass.getTrackedID(stack))) {
             MNapBase.LOGGER.info("compass delivery: compass now tracks {}, result for {} dropped",
                 ThaumaturgicCompass.getTrackedID(stack), key);
@@ -124,8 +200,7 @@ public final class CompassSearches {
         }
         if (job.status() == SearchJob.Status.FOUND) {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_success"));
-            ThaumaturgicCompass.setTrackedPosition(stack, job.level().dimension(), job.result(), key,
-                ThaumaturgicCompass.TrackType.Structure);
+            ThaumaturgicCompass.setTrackedPosition(stack, job.level().dimension(), job.result(), key, type);
             MinecraftForge.EVENT_BUS.post(new CompassTargetDeliveredEvent(player, stack, key, job.result()));
         } else {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_fail"));

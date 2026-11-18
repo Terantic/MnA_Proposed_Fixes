@@ -17,7 +17,7 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
-public class SearchJob {
+public class SearchJob implements PacedSearch {
 
     // Hard coded: longest possible search a single thread may hold.  Temp value
     public static final long SYNC_CAP_NANOS = 5_000_000_000L;

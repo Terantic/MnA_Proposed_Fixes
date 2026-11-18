@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.stream.Stream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 import com.mojang.datafixers.util.Pair;
 import com.mna.spells.SpellAdjuster;
@@ -33,10 +34,12 @@ import com.terantic.mnapfixes.search.CandidateCheck;
 import com.terantic.mnapfixes.mixin.MultiNoiseBiomeSourceAccessor;
 import com.terantic.mnapfixes.mixin.SpellCasterAccessor;
 import com.terantic.mnapfixes.tier.TierRules;
+import com.terantic.mnapfixes.search.BiomeSearchJob;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceKeyArgument;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -128,6 +131,12 @@ public class BenchCommand {
         LiteralArgumentBuilder<CommandSourceStack> tiers = Commands.literal("tiers")
                 .executes(BenchCommand::tiers);
 
+        LiteralArgumentBuilder<CommandSourceStack> biomeParity = Commands.literal("biomeparity")
+                .then(Commands.argument("biome", ResourceLocationArgument.id())
+                        .executes(ctx -> biomeParity(ctx, 6400))
+                        .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
+                            .executes(ctx -> biomeParity(ctx, IntegerArgumentType.getInteger(ctx, "radius")))));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -138,7 +147,8 @@ public class BenchCommand {
                 .then(skipKnown)
                 .then(adjusters)
                 .then(adjusterRace)
-                .then(tiers));
+                .then(tiers)
+                .then(biomeParity));
 
     }
 
@@ -715,6 +725,49 @@ public class BenchCommand {
                 + " | engine " + status + " " + describe(engine) + " in " + engineMs + " ms, "
                 + job.confirmations() + " confirmations, " + engineFiles + " new region files"
                 + " | vanilla " + describe(vanilla) + " in " + vanillaMs + "ms, " + vanillaFiles + " new region files";
+        if (match) {
+            MNapBase.LOGGER.info("bench: {}", summary);
+        } else {
+            MNapBase.LOGGER.warn("bench: {}", summary);
+        }
+        source.sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    // Vanilla's biome search, then the job in 10 ms slices, from the same spot with MnA's predicate.
+    private static int biomeParity(CommandContext<CommandSourceStack> ctx, int radius) {
+        ResourceLocation id = ResourceLocationArgument.getId(ctx, "biome");
+        CommandSourceStack source = ctx.getSource();
+        ServerLevel level = source.getLevel();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        String name = "biomeparity " + id + " from " + origin.toShortString() + ", radius " + radius;
+
+        Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).get(id);
+        if (biome == null) {
+            source.sendFailure(Component.literal(name + ": not a biome"));
+            return 0;
+        }
+        // MnA's predicate (WorldUtils.lambda$locateBiome$0)
+        Predicate<Holder<Biome>> predicate = holder -> holder.isBound() && holder.get().equals(biome);
+
+        long start = System.nanoTime();
+        Pair<BlockPos, Holder<Biome>> found = level.findClosestBiome3d(predicate, origin, radius, 8, 64);
+        long vanillaMs = (System.nanoTime() - start) / 1_000_000;
+        BlockPos vanilla = found == null ? null : found.getFirst();
+
+        BiomeSearchJob job = new BiomeSearchJob(level, predicate, origin, radius, 8, 64);
+        SearchJob.Status status;
+        do {
+            status = job.step(SearchJob.TICK_BUDGET_NANOS);
+        } while (status == SearchJob.Status.RUNNING);
+        BlockPos engine = status == SearchJob.Status.FOUND ? job.result() : null;
+
+        boolean match = Objects.equals(engine, vanilla);
+        String summary = name + ": " + (match ? "MATCH" : "MISMATCH")
+                + " | vanilla " + describe(vanilla) + " in " + vanillaMs + " ms"
+                + " | engine " + status + " " + describe(engine) + " in " + job.workNanos() / 1_000_000 + " ms, "
+                + job.steps() + " steps, " + job.columns() + " columns, longest step "
+                + job.longestStepNanos() / 1_000_000 + " ms";
         if (match) {
             MNapBase.LOGGER.info("bench: {}", summary);
         } else {

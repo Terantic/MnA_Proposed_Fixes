@@ -16,21 +16,21 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class SearchScheduler {
 
-    private record Entry(SearchJob job, long budgetNanos, int maxSteps, Consumer<SearchJob> onDone) {}
+    private record Entry(PacedSearch job, long budgetNanos, int maxSteps, Runnable onDone) {}
 
     // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
     private static final List<Entry> running = new ArrayList<>();
 
-    public static void start(SearchJob job, long budgetNanos, Consumer<SearchJob> onDone) {
+    public static <J extends PacedSearch> void start(J job, long budgetNanos, Consumer<J> onDone) {
         start(job, budgetNanos, Integer.MAX_VALUE, onDone);
     }
 
     // After maxSteps steps, a job that is still running gives up (GAVE_UP) and finishes like any other.
-    public static void start(SearchJob job, long budgetNanos, int maxSteps, Consumer<SearchJob> onDone) {
-        running.add(new Entry(job, budgetNanos, maxSteps, onDone));
+    public static <J extends PacedSearch> void start(J job, long budgetNanos, int maxSteps, Consumer<J> onDone) {
+        running.add(new Entry(job, budgetNanos, maxSteps, () -> onDone.accept(job)));
     }
 
-    public static void cancel(SearchJob job) {
+    public static void cancel(PacedSearch job) {
         running.removeIf(entry -> entry.job() == job);
     }
 
@@ -43,7 +43,7 @@ public class SearchScheduler {
         Iterator<Entry> iterator = running.iterator();
         while (iterator.hasNext()) {
             Entry entry = iterator.next();
-            SearchJob job = entry.job();
+            PacedSearch job = entry.job();
             if (job.step(entry.budgetNanos()) == SearchJob.Status.RUNNING && job.steps() >= entry.maxSteps()) {
                 job.giveUp();
             }
@@ -55,7 +55,7 @@ public class SearchScheduler {
         // Callbacks run after the loop, so one may start a new job without disturbing the iteration
         for (Entry entry : finished) {
             try {
-                entry.onDone().accept(entry.job());
+                entry.onDone().run();
             } catch (RuntimeException e) {
                 MNapBase.LOGGER.error("SearchScheduler: completion callback failed", e);
             }

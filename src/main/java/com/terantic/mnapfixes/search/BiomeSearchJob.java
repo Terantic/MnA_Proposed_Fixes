@@ -1,0 +1,150 @@
+package com.terantic.mnapfixes.search;
+
+import java.util.Iterator;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
+import com.terantic.mnapfixes.MNapBase;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.TheEndBiomeSource;
+
+
+// Vanilla's biome search (BiomeSource.findClosestBiome3d) cut into slices: the same spiral object,
+// the same heights, and the same check per column for the same answer.
+public class BiomeSearchJob implements PacedSearch {
+
+    private final ServerLevel level;
+    private final BlockPos origin;
+    private final int horizontalStep;
+    private final BiomeSource source;
+    private final Climate.Sampler sampler;
+    private final Set<Holder<Biome>> targets;
+    private final int[] heights;
+    private final Iterator<BlockPos.MutableBlockPos> spiral;
+
+    private SearchJob.Status status = SearchJob.Status.RUNNING;
+    private BlockPos result;
+    private int columns;
+    private int steps;
+    private long workNanos;
+    private long longestStepNanos;
+
+    public static String refusal(ServerLevel level) {
+        if (!level.getServer().isSameThread()) {
+            return "not on the server thread";
+        }
+        Class<?> type = level.getChunkSource().getGenerator().getBiomeSource().getClass();
+        if (type != MultiNoiseBiomeSource.class && type != TheEndBiomeSource.class) {
+            return "biome source " + type.getName();
+        }
+        return null;
+    }
+
+    public BiomeSearchJob(ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin,
+            int radius, int horizontalStep, int verticalStep) {
+        this.level = level;
+        this.origin = origin.immutable();
+        this.horizontalStep = horizontalStep;
+        // Where ServerLevel.findClosestBiome3d gets them.
+        this.source = level.getChunkSource().getGenerator().getBiomeSource();
+        this.sampler = level.getChunkSource().randomState().sampler();
+        // Vanilla's setup, before its loop.
+        this.targets = source.possibleBiomes().stream().filter(biome).collect(Collectors.toUnmodifiableSet());
+        this.heights = Mth.outFromOrigin(origin.getY(), level.getMinBuildHeight() + 1,
+                level.getMaxBuildHeight(), verticalStep).toArray();
+        this.spiral = BlockPos.spiralAround(BlockPos.ZERO, Math.floorDiv(radius, horizontalStep),
+                Direction.EAST, Direction.SOUTH).iterator();
+        if (targets.isEmpty()) {
+            // Vanilla returns null here without searching: You're not going to find Plains in The End.
+            status = SearchJob.Status.NOT_FOUND;
+        }
+    }
+
+    // Check columns until budget is spent or the search ends.  At least one column per call.
+    public SearchJob.Status step(long budgetNanos) {
+        long start = System.nanoTime();
+        try {
+            while (status == SearchJob.Status.RUNNING) {
+                if (!spiral.hasNext()) {
+                    status = SearchJob.Status.NOT_FOUND;
+                } else {
+                    checkColumn(spiral.next());
+                    if (System.nanoTime() - start >= budgetNanos) {
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            MNapBase.LOGGER.error("BiomeSearchJob: search failed after {} columns", columns, e);
+            status = SearchJob.Status.FAILED;
+        }
+        long elapsed = System.nanoTime() - start;
+        steps++;
+        workNanos += elapsed;
+        longestStepNanos = Math.max(longestStepNanos, elapsed);
+        return status;
+    }
+
+    // Vanilla's loop body for one column: the first matching height wins.
+    private void checkColumn(BlockPos offset) {
+        columns++;
+        int x = origin.getX() + offset.getX() * horizontalStep;
+        int z = origin.getZ() + offset.getZ() * horizontalStep;
+        int quartX = QuartPos.fromBlock(x);
+        int quartZ = QuartPos.fromBlock(z);
+        for (int y : heights) {
+            Holder<Biome> holder = source.getNoiseBiome(quartX, QuartPos.fromBlock(y), quartZ, sampler);
+            if (targets.contains(holder)) {
+                result = new BlockPos(x, y, z);
+                status = SearchJob.Status.FOUND;
+                return;
+            }
+        }
+    }
+
+    public void giveUp() {
+        if (status == SearchJob.Status.RUNNING) {
+            status = SearchJob.Status.GAVE_UP;
+        }
+    }
+
+    public ServerLevel level() {
+        return level;
+    }
+
+    public SearchJob.Status status() {
+        return status;
+    }
+
+    public BlockPos result() {
+        return result;
+    }
+
+    public int columns() {
+        return columns;
+    }
+
+    public int steps() {
+        return steps;
+    }
+
+    public long workNanos() {
+        return workNanos;
+    }
+
+    public long longestStepNanos() {
+        return longestStepNanos;
+    }
+    
+}
