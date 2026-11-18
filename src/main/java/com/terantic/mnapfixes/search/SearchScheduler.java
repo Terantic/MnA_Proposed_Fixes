@@ -16,13 +16,22 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class SearchScheduler {
 
-    private record Entry(SearchJob job, long budgetNanos, Consumer<SearchJob> onDone) {}
+    private record Entry(SearchJob job, long budgetNanos, int maxSteps, Consumer<SearchJob> onDone) {}
 
     // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
     private static final List<Entry> running = new ArrayList<>();
 
     public static void start(SearchJob job, long budgetNanos, Consumer<SearchJob> onDone) {
-        running.add(new Entry(job, budgetNanos, onDone));
+        start(job, budgetNanos, Integer.MAX_VALUE, onDone);
+    }
+
+    // After maxSteps steps, a job that is still running gives up (GAVE_UP) and finishes like any other.
+    public static void start(SearchJob job, long budgetNanos, int maxSteps, Consumer<SearchJob> onDone) {
+        running.add(new Entry(job, budgetNanos, maxSteps, onDone));
+    }
+
+    public static void cancel(SearchJob job) {
+        running.removeIf(entry -> entry.job() == job);
     }
 
     @SubscribeEvent 
@@ -34,7 +43,11 @@ public class SearchScheduler {
         Iterator<Entry> iterator = running.iterator();
         while (iterator.hasNext()) {
             Entry entry = iterator.next();
-            if (entry.job().step(entry.budgetNanos()) != SearchJob.Status.RUNNING) {
+            SearchJob job = entry.job();
+            if (job.step(entry.budgetNanos()) == SearchJob.Status.RUNNING && job.steps() >= entry.maxSteps()) {
+                job.giveUp();
+            }
+            if (job.status() != SearchJob.Status.RUNNING) {
                 iterator.remove();
                 finished.add(entry);
             }
