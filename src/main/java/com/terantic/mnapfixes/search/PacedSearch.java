@@ -25,4 +25,7 @@ public interface PacedSearch {
     long workNanos();
 
     long longestStepNanos();
+
+    // How far out the search has got: 0 at the start, 1 at the endge (for visuals).
+    double progress();
 }

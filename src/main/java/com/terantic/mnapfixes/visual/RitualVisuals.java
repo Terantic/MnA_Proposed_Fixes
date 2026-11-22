@@ -1,7 +1,7 @@
 package com.terantic.mnapfixes.visual;
 
 import com.terantic.mnapfixes.MNapBase;
-import com.terantic.mnapfixes.search.SearchJob;
+import com.terantic.mnapfixes.search.PacedSearch;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -17,9 +17,9 @@ public final class RitualVisuals {
 
     // Called once per tick held.  Every five 5icks: a ring of particles whose radius grows as the search moves outward.
     // Every 20 ticks: a chime whose pitch rises with the search.
-    public static void progress(ServerLevel level, BlockPos center, SearchJob job) {
+    public static void progress(ServerLevel level, BlockPos center, PacedSearch job) {
         try {
-            double fraction = (double) job.ring() /Math.max(1, job.maxRing());
+            double fraction = job.progress();
             if (job.steps() % 5 == 0) {
                 double radius = 4.0 + 10.0 * fraction;
                 for (int i = 0; i < 32; i++) {

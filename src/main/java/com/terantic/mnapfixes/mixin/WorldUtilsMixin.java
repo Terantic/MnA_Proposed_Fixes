@@ -9,11 +9,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.mna.rituals.effects.WorldUtils;
 import com.mojang.datafixers.util.Pair;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.SearchJob;
+import com.terantic.mnapfixes.search.BiomeSearchJob;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -99,7 +101,19 @@ public abstract class WorldUtilsMixin {
     private static Pair<BlockPos, Holder<Biome>>mnapfixes$timeBiome(
         ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin,
         int radius, int horizontalStep, int verticalStep,
-        Operation<Pair<BlockPos, Holder<Biome>>> original) {
+        Operation<Pair<BlockPos, Holder<Biome>>> original,
+        @Local(argsOnly = true) ResourceLocation key) {
+
+        // A Ritual of Locating that already searched bhis biome (paced) hands its answer over; no second search.
+        BiomeSearchJob handedOff = LocateHandoff.takeBiome(level, origin, key);
+        if (handedOff != null) {
+            MNapBase.LOGGER.info("locate route: ritual hand-off (biome), {} after {} ticks held, result={}",
+                handedOff.status(), handedOff.steps(),
+                handedOff.status() == SearchJob.Status.FOUND ? handedOff.result() : "none");
+            return handedOff.status() == SearchJob.Status.FOUND
+                ? Pair.of(handedOff.result(), handedOff.foundBiome())
+                : null;
+        }
         
         long start = System.nanoTime();
         Pair<BlockPos, Holder<Biome>> result = original.call(level, biome, origin, radius, horizontalStep, verticalStep);

@@ -36,9 +36,11 @@ public class BiomeSearchJob implements PacedSearch {
     private SearchJob.Status status = SearchJob.Status.RUNNING;
     private BlockPos result;
     private int columns;
+    private int maxRing;
     private int steps;
     private long workNanos;
     private long longestStepNanos;
+    private Holder<Biome> found;
 
     public static String refusal(ServerLevel level) {
         if (!level.getServer().isSameThread()) {
@@ -63,7 +65,8 @@ public class BiomeSearchJob implements PacedSearch {
         this.targets = source.possibleBiomes().stream().filter(biome).collect(Collectors.toUnmodifiableSet());
         this.heights = Mth.outFromOrigin(origin.getY(), level.getMinBuildHeight() + 1,
                 level.getMaxBuildHeight(), verticalStep).toArray();
-        this.spiral = BlockPos.spiralAround(BlockPos.ZERO, Math.floorDiv(radius, horizontalStep),
+        this.maxRing = Math.floorDiv(radius, horizontalStep);
+        this.spiral = BlockPos.spiralAround(BlockPos.ZERO, maxRing,
                 Direction.EAST, Direction.SOUTH).iterator();
         if (targets.isEmpty()) {
             // Vanilla returns null here without searching: You're not going to find Plains in The End.
@@ -107,6 +110,7 @@ public class BiomeSearchJob implements PacedSearch {
             Holder<Biome> holder = source.getNoiseBiome(quartX, QuartPos.fromBlock(y), quartZ, sampler);
             if (targets.contains(holder)) {
                 result = new BlockPos(x, y, z);
+                found = holder;
                 status = SearchJob.Status.FOUND;
                 return;
             }
@@ -117,6 +121,16 @@ public class BiomeSearchJob implements PacedSearch {
         if (status == SearchJob.Status.RUNNING) {
             status = SearchJob.Status.GAVE_UP;
         }
+    }
+
+    // Continue a search saved after 'checked' columns: step the spiral past them without sampling
+    // (they were all checked, with no match), and carry the held-tick count over.  Call before the first step.
+    public void resume(int checked, int heldTicks) {
+        while (columns < checked && spiral.hasNext()) {
+            spiral.next();
+            columns++;
+        }
+        steps = heldTicks;
     }
 
     public ServerLevel level() {
@@ -145,6 +159,22 @@ public class BiomeSearchJob implements PacedSearch {
 
     public long longestStepNanos() {
         return longestStepNanos;
+    }
+
+    public BlockPos origin() {
+        return origin;
+    }
+
+    // The biome at the result (what villa returns beside the position); null unless FOUND.
+    public Holder<Biome> foundBiome() {
+        return found;
+    }
+
+    // How far out the search has got: the ring of the last column checked, over the last ring.
+    // Ring k ends at column (2k +1)^2, so the ring of column n is the ceiling of (sqrt(n) - 1) / 2.
+    public double progress() {
+        int ring = (int) Math.ceil((Math.sqrt(columns) - 1) / 2);
+        return (double) ring / Math.max(1, maxRing);
     }
     
 }

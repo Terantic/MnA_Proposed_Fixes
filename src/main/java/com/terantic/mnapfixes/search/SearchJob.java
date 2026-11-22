@@ -202,5 +202,9 @@ public class SearchJob implements PacedSearch {
     public long longestStepNanos() {
         return longestStepNanos;
     }
+
+    public double progress() {
+        return (double) ring / Math.max(1, maxRing);
+    }
     
 }

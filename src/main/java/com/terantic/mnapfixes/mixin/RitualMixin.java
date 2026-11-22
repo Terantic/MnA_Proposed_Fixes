@@ -17,6 +17,9 @@ import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.RitualProgress;
 import com.terantic.mnapfixes.visual.RitualVisuals;
+import com.terantic.mnapfixes.search.BiomeSearchJob;
+import com.terantic.mnapfixes.search.PacedSearch;
+
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -26,6 +29,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
 @Mixin(value = Ritual.class, remap = false)
@@ -39,7 +43,11 @@ public abstract class RitualMixin {
     private boolean mnapfixes$routed;
 
     @Unique
-    private SearchJob mnapfixes$job;
+    private PacedSearch mnapfixes$job;
+
+    // The link's biome ID while a biome search runs; it goes to the hand-off with the job.
+    @Unique 
+    private ResourceLocation mnapfixes$biome;
 
     @Inject(method = "logic_processRitual", at = @At("HEAD"), cancellable = true)
     private void mnapfixes$onProcessRitual(CallbackInfo ci) {
@@ -58,19 +66,10 @@ public abstract class RitualMixin {
             MNapBase.LOGGER.info("processRitual: {} at {}, locate={}, stage tick {}",
                 recipe == null ? "unknown recipe" : recipe.getId(),
                 self.blockPosition(), locate, self.getStageTicks());
-            
+
             if (locate && self.level() instanceof ServerLevel level) {
                 try {
-                    Holder<Structure> structure = mnapfixes$routeSearch(self, level);
-                    if (structure != null) {
-                        // we're looking 100 rings deep, not skipping over claimed ones, using MnA's own values.
-                        mnapfixes$job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
-                            self.blockPosition(), 100, false);
-                        if (RitualProgress.resume(self, mnapfixes$job)) {
-                            MNapBase.LOGGER.info("ritual search: resumed at {} candidates, {} ticks held",
-                                mnapfixes$job.candidates(), mnapfixes$job.steps());
-                        }
-                    }
+                    mnapfixes$route(self, level);
                 } catch (RuntimeException e) {
                     MNapBase.LOGGER.error("ritual route: MnA (routing failed)", e);
                 }
@@ -78,21 +77,23 @@ public abstract class RitualMixin {
         }
         // HODL THE RITUAL, let the search cook.
         if (mnapfixes$job != null) {
-            SearchJob job = mnapfixes$job;
+            PacedSearch job = mnapfixes$job;
             if (job.status() == SearchJob.Status.RUNNING) {
-                if (job.step(SearchJob.TICK_BUDGET_NANOS) == SearchJob.Status.RUNNING) { 
-                    if (job.steps() < SearchJob.HOLD_LIMIT_TICKS ) {
-                        RitualProgress.save(self, job);
+                if (job.step(SearchJob.TICK_BUDGET_NANOS) == SearchJob.Status.RUNNING) {
+                    // Structure searches give up at the hold limit; biome searches run to the edge of their spiral (B2).
+                    if (job instanceof BiomeSearchJob || job.steps() < SearchJob.HOLD_LIMIT_TICKS) {
+                        if (job instanceof SearchJob structureJob) {
+                            RitualProgress.save(self, structureJob);
+                        } else if (job instanceof BiomeSearchJob biomeJob) {
+                            RitualProgress.saveBiome(self, biomeJob, mnapfixes$biome);
+                        }
                         RitualVisuals.progress(job.level(), self.blockPosition(), job);
                         ci.cancel();
                         return;
+                    }
+                    job.giveUp();
                 }
-                job.giveUp();
-            }
-                MNapBase.LOGGER.info("ritual search: {} after {} ticks held, {} ms of work, {} candidates, {} confirmations, longest step {} ms, result={}",
-                    job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
-                    job.longestStepNanos() / 1_000_000,
-                    job.status() == SearchJob.Status.FOUND ? job.result() : "none");
+                mnapfixes$logResult(job);
                 if (job.status() == SearchJob.Status.FOUND) {
                     RitualVisuals.found(job.level(), self.blockPosition(), job.result());
                 } else if (job.status() != SearchJob.Status.FAILED) {
@@ -102,7 +103,11 @@ public abstract class RitualMixin {
             // Search ended, MnA goes next, hand it off!
             // If it failed, we hand over nothing, then MnA does the locate instead.
             if (job.status() != SearchJob.Status.FAILED) {
-                LocateHandoff.offer(job);         
+                if (job instanceof SearchJob structureJob) {
+                    LocateHandoff.offer(structureJob);
+                } else if (job instanceof BiomeSearchJob biomeJob) {
+                    LocateHandoff.offerBiome(biomeJob, mnapfixes$biome);
+                }
             }
         }
     }
@@ -113,8 +118,63 @@ public abstract class RitualMixin {
         LocateHandoff.clear();
     }
 
-    // We're looking for the ritual we want.
-    private static Holder<Structure> mnapfixes$routeSearch(Ritual self, ServerLevel level) {
+    // Builds the paced search for this ritual's link, in MnA's order: as a structure first, then as a biome.
+    // Leaves the job null when MnA keeps the locate.
+    private void mnapfixes$route(Ritual self, ServerLevel level) {
+        ResourceLocation key = mnapfixes$linkKey(self);
+        if (key == null) {
+            return;
+        }
+        Holder<Structure> structure = level.registryAccess().registryOrThrow(Registries.STRUCTURE)
+            .getHolder(ResourceKey.create(Registries.STRUCTURE, key)).orElse(null);
+        if (structure != null) {
+            String refusal = SearchJob.refusal(level, HolderSet.direct(structure));
+            if (refusal != null) {
+                MNapBase.LOGGER.info("ritual route: MnA ({}), {}", refusal, key);
+                return;
+            }
+            MNapBase.LOGGER.info("ritual route: engine, {}", key);
+            // We're looking 100 rings deep, not skipping over claimed ones, using MnA's own values.
+            SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
+                self.blockPosition(), 100, false);
+            if (RitualProgress.resume(self, job)) {
+                MNapBase.LOGGER.info("ritual search: resumed at {} candidates, {} ticks held",
+                    job.candidates(), job.steps());
+            }
+            mnapfixes$job = job;
+            return;
+        }
+        // Not a structure: MnA tries the key as a biome next (RitualEffectLocate, offset 107).
+        Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).get(key);
+        if (biome == null) {
+            MNapBase.LOGGER.info("ritual route: MnA ({} is neither a structure nor a biome)", key);
+            return;
+        }
+        String refusal = BiomeSearchJob.refusal(level);
+        if (refusal != null) {
+            MNapBase.LOGGER.info("ritual route: MnA ({}), {}", refusal, key);
+            return;
+        }
+        // MnA's own test and values (WorldUtils.locateBiome).
+        BiomeSearchJob job = new BiomeSearchJob(level, holder -> holder.isBound() && holder.get().equals(biome),
+            self.blockPosition(), 6400, 8, 64);
+        if (job.status() != SearchJob.Status.RUNNING) {
+            // Nothing to search: this dimension can't generate the biome, and MnA's own search says so at once.
+            MNapBase.LOGGER.info("ritual route: MnA ({} can't generate in {})", key, level.dimension().location());
+            return;
+        }
+        MNapBase.LOGGER.info("ritual route: engine, biome {}", key);
+        long skipStart = System.nanoTime();
+        if (RitualProgress.resumeBiome(self, job, key)) {
+            MNapBase.LOGGER.info("ritual search: resumed at {} columns, {} ticks held ({} ms to skip)",
+                job.columns(), job.steps(), (System.nanoTime() - skipStart) / 1_000_000);
+        }
+        mnapfixes$job = job;
+        mnapfixes$biome = key;
+    }
+
+    // The location key on this ritual's link, or null when there is no link or no key.
+    private static ResourceLocation mnapfixes$linkKey(Ritual self) {
         ItemStack link = null;
         for (ItemStack stack : self.getCollectedReagents()) {
             if (stack.getItem() == ItemInit.THAUMATURGIC_LINK.get()) {
@@ -129,21 +189,21 @@ public abstract class RitualMixin {
         ResourceLocation key = ItemInit.THAUMATURGIC_LINK.get().getLocationKey(link);
         if (key == null) {
             MNapBase.LOGGER.info("ritual route: MnA (link has no key)");
-            return null;
         }
-        Holder<Structure> structure = level.registryAccess().registryOrThrow(Registries.STRUCTURE)
-            .getHolder(ResourceKey.create(Registries.STRUCTURE, key)).orElse(null);
-        if (structure == null) {
-            MNapBase.LOGGER.info("ritual route: MnA ({} is not a structure)", key);
-            return null;
-        }
-        String refusal = SearchJob.refusal(level, HolderSet.direct(structure));
-        if (refusal != null) {
-            MNapBase.LOGGER.info("ritual route: MnA ({}), {}", refusal, key);
-            return null;
-        }
-        MNapBase.LOGGER.info("ritual route: engine, {}", key);
-        return structure;
+        return key;
     }
-    
+
+    private static void mnapfixes$logResult(PacedSearch job) {
+        Object result = job.status() == SearchJob.Status.FOUND ? job.result() : "none";
+        if (job instanceof SearchJob structureJob) {
+            MNapBase.LOGGER.info("ritual search: {} after {} ticks held, {} ms of work, {} candidates, {} confirmations, longest step {} ms, result={}",
+                structureJob.status(), structureJob.steps(), structureJob.workNanos() / 1_000_000,
+                structureJob.candidates(), structureJob.confirmations(),
+                structureJob.longestStepNanos() / 1_000_000, result);
+        } else if (job instanceof BiomeSearchJob biomeJob) {
+            MNapBase.LOGGER.info("ritual search: biome {} after {} ticks held, {} ms of work, {} columns, longest step {} ms, result={}",
+                biomeJob.status(), biomeJob.steps(), biomeJob.workNanos() / 1_000_000, biomeJob.columns(),
+                biomeJob.longestStepNanos() / 1_000_000, result);
+        }
+    }
 }
