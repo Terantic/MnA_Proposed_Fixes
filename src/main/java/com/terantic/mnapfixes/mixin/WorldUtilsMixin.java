@@ -16,6 +16,7 @@ import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.BiomeSearchJob;
+import com.terantic.mnapfixes.search.StructureTargets;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -77,6 +78,10 @@ public abstract class WorldUtilsMixin {
                     status == SearchJob.Status.RUNNING ? "CAP REACHED" : status,
                     engineMs, job.candidates(), job.confirmations(),
                     status == SearchJob.Status.FOUND ? job.result() : "none");
+
+                if (status == SearchJob.Status.FOUND) {
+                    StructureTargets.probe(level, structure, job.resultChunk());
+                }
                 
                 return status == SearchJob.Status.FOUND ? Pair.of(job.result(), structure) : null;
             }
@@ -89,9 +94,13 @@ public abstract class WorldUtilsMixin {
                 elapsedMs,
                 result == null ? "Not found" : result.getFirst());
 
+            if (result != null) {
+                StructureTargets.probeLocated(level, result.getSecond(), result.getFirst());
+            }
+
             return result;
 
-            }
+        }
 
     @WrapOperation(
         method = "locateBiome(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/core/BlockPos;",

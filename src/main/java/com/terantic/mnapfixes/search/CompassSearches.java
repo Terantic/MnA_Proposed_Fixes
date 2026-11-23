@@ -158,6 +158,9 @@ public final class CompassSearches {
     private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
         if (job.status() == SearchJob.Status.FOUND) {
             StructureTargets.probe(job.level(), job.structure(), job.resultChunk());
+            MNapBase.LOGGER.info("target check: start chunks from the locate point {}",
+                StructureTargets.startChunks(job.level(), job.structure(), job.result()));
+
         }
         MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}",
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),

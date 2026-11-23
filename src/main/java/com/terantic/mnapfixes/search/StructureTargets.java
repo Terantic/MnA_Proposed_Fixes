@@ -2,12 +2,15 @@ package com.terantic.mnapfixes.search;
 
 import java.util.stream.Collectors;
 import java.util.Objects;
+import java.util.List;
 
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.mixin.ScatteredFeaturePieceAccessor;
 import com.terantic.mnapfixes.mixin.ShipwreckPieceAccessor;
 import com.terantic.mnapfixes.mixin.TemplateStructurePieceAccessor;
+import com.terantic.mnapfixes.mixin.StructurePlacementAccessor;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
@@ -71,6 +74,29 @@ public class StructureTargets {
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("target probe: failed for chunk {}", chunk, e);
         }
+    }
+
+    // Log only: The start behind a point from MnA's own locate (vanilla stronghold, Layer 1).
+    // It's own try: this runs inside MnA's locate, and an exception here would break the compass or ritual.
+    public static void probeLocated(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
+        try {
+            for (ChunkPos chunk : startChunks(level, structure, locatePos)) {
+                probe(level, structure, chunk);
+            }
+        } catch (RuntimeException e) {
+            MNapBase.LOGGER.error("Target probe: failed for locate point {}", locatePos, e);
+        }
+    }
+
+    // The chunk holding the start behind a locate point.  A locate point is the start chunk's corner at Y=0
+    // plus the placement's locate_offset (StructurePlacement.getLocatePos), so taking the offset off again
+    // gives the chunk exactly.  A structure in *several* structure sets gives one chunk per distinct offset.
+    public static List<ChunkPos> startChunks(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
+        return level.getChunkSource().getGeneratorState().getPlacementsForStructure(structure).stream()
+            .map(placement -> new ChunkPos(locatePos.subtract(
+                ((StructurePlacementAccessor) placement).mnapfixes$locateOffset())))
+            .distinct()
+            .toList();
     }
 
     // The structure's *real* extent. Jigsaw and template pieces get their box rebuilt the way loading the chunk
