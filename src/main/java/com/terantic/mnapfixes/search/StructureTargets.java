@@ -3,12 +3,14 @@ package com.terantic.mnapfixes.search;
 import java.util.stream.Collectors;
 import java.util.Objects;
 import java.util.List;
+import java.util.ArrayList;
 
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.mixin.ScatteredFeaturePieceAccessor;
 import com.terantic.mnapfixes.mixin.ShipwreckPieceAccessor;
 import com.terantic.mnapfixes.mixin.TemplateStructurePieceAccessor;
 import com.terantic.mnapfixes.mixin.StructurePlacementAccessor;
+import com.terantic.mnapfixes.api.CompassTarget;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -18,6 +20,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
@@ -30,8 +34,8 @@ import net.minecraft.world.level.levelgen.structure.structures.ShipwreckPieces;
 // Reads the structure start behind a found result: where is the structure--not the chunk corner per MnA.
 public class StructureTargets {
 
-    // SLog only: what the start in this chunk looks like.
-    public static void probe(ServerLevel level, Holder<Structure> structure, ChunkPos chunk) {
+    // Reads the start in this chunk, logs it, and returns its target (null: no start, or the read failed).
+    public static CompassTarget probe(ServerLevel level, Holder<Structure> structure, ChunkPos chunk) {
         try {
             long start = System.nanoTime();
             ChunkAccess access = level.getChunk(chunk.x, chunk.z, ChunkStatus.STRUCTURE_STARTS);
@@ -41,7 +45,7 @@ public class StructureTargets {
             if (found == null || !found.isValid()) {
                 MNapBase.LOGGER.info("target probe: no start in chunk {} (status {}), read {} ms",
                     chunk, access.getStatus(), readMs);
-                return;
+                return null;
             }
             BoundingBox box = StructurePiece.createBoundingBox(found.getPieces().stream());
             String pieceClasses = found.getPieces().stream()
@@ -63,40 +67,66 @@ public class StructureTargets {
             if (!saved.isEmpty()) {
                 MNapBase.LOGGER.info("target probe: saved placement [{}]", saved);
             }
-            long estimateStart = System.nanoTime();
-            PlacementEstimate.Result estimate = PlacementEstimate.of(level, found);
-            long estimateMs = (System.nanoTime() - estimateStart) / 1_000_000;
-            MNapBase.LOGGER.info("target estimate: {} ms, {} columns, rules [{}]; box {}, centre {}",
-                estimateMs, estimate.columns(), estimate.rules(), estimate.box(), estimate.box().getCenter());
-
-
+            return target(level, found, real);
 
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("target probe: failed for chunk {}", chunk, e);
+            return null;
         }
     }
 
-    // Log only: The start behind a point from MnA's own locate (vanilla stronghold, Layer 1).
-    // It's own try: this runs inside MnA's locate, and an exception here would break the compass or ritual.
-    public static void probeLocated(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
+    // The start's target: the center of its box, exact or approximate by PlacementEstimate's rules. If the
+    // estimate fails, X and Z still come from the real box, with the Y unknown.
+    private static CompassTarget target(ServerLevel level, StructureStart found, BoundingBox real) {
+        try {
+            long estimateStart = System.nanoTime();
+            PlacementEstimate.Result estimate = PlacementEstimate.of(level, found);
+            long estimateMs = (System.nanoTime() - estimateStart) / 1_000_000;
+            CompassTarget target = new CompassTarget(estimate.box().getCenter(),
+                estimate.exact() ? CompassTarget.YQuality.EXACT : CompassTarget.YQuality.APPROXIMATE,
+                CompassTarget.Source.STRUCTURE_START);
+            MNapBase.LOGGER.info("target: {} {} ({} ms, {} columns, rules [{}]), box {}",
+                target.yQuality(), target.pos().toShortString(), estimateMs, estimate.columns(),
+                estimate.rules(), estimate.box());
+            return target;
+        } catch (RuntimeException e) {
+            MNapBase.LOGGER.error("target: estimate failed, Y unknown", e);
+            return new CompassTarget(real.getCenter(), CompassTarget.YQuality.UNKNOWN,
+                CompassTarget.Source.STRUCTURE_START);
+        }
+    }
+
+    // The start behind a point from MnA's own locate (vanilla stronghold, Layer 1): the first start chunk that
+    // holds one. Its own try: this runs inside MnA's locate, and an exception here would break the compass or ritual.
+    public static CompassTarget probeLocated(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
         try {
             for (ChunkPos chunk : startChunks(level, structure, locatePos)) {
-                probe(level, structure, chunk);
+                CompassTarget target = probe(level, structure, chunk);
+                if (target != null) {
+                    return target;
+                }
             }
         } catch (RuntimeException e) {
-            MNapBase.LOGGER.error("Target probe: failed for locate point {}", locatePos, e);
+            MNapBase.LOGGER.error("target probe: failed for locate point {}", locatePos, e);
         }
+        return null;
     }
 
-    // The chunk holding the start behind a locate point.  A locate point is the start chunk's corner at Y=0
-    // plus the placement's locate_offset (StructurePlacement.getLocatePos), so taking the offset off again
-    // gives the chunk exactly.  A structure in *several* structure sets gives one chunk per distinct offset.
+    // The chunks that can hold the start behind a locate point. A locate point is the start chunk's corner at Y=0
+    // plus the placement's locate_offset (StructurePlacement.getLocatePos), so taking the offset off again gives
+    // the chunk exactly. Only chunks the placement really uses count (isStructureChunk, vanilla's own test before
+    // it builds a start), so a made-up point, like the pack's world-border stronghold, reads nothing.
     public static List<ChunkPos> startChunks(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
-        return level.getChunkSource().getGeneratorState().getPlacementsForStructure(structure).stream()
-            .map(placement -> new ChunkPos(locatePos.subtract(
-                ((StructurePlacementAccessor) placement).mnapfixes$locateOffset())))
-            .distinct()
-            .toList();
+        ChunkGeneratorStructureState state = level.getChunkSource().getGeneratorState();
+        List<ChunkPos> chunks = new ArrayList<>();
+        for (StructurePlacement placement : state.getPlacementsForStructure(structure)) {
+            ChunkPos chunk = new ChunkPos(locatePos.subtract(
+                ((StructurePlacementAccessor) placement).mnapfixes$locateOffset()));
+            if (placement.isStructureChunk(state, chunk.x, chunk.z) && !chunks.contains(chunk)) {
+                chunks.add(chunk);
+            }
+        }
+        return chunks;
     }
 
     // The structure's *real* extent. Jigsaw and template pieces get their box rebuilt the way loading the chunk

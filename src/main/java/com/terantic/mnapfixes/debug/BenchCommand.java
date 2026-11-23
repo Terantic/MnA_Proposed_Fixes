@@ -19,6 +19,7 @@ import com.mna.spells.SpellAdjuster;
 import com.mna.spells.SpellCaster;
 import com.mna.api.items.ITieredItem;
 import com.mna.api.recipes.IMARecipe;
+import com.mna.items.artifice.ThaumaturgicCompass;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -35,12 +36,14 @@ import com.terantic.mnapfixes.mixin.MultiNoiseBiomeSourceAccessor;
 import com.terantic.mnapfixes.mixin.SpellCasterAccessor;
 import com.terantic.mnapfixes.tier.TierRules;
 import com.terantic.mnapfixes.search.BiomeSearchJob;
+import com.terantic.mnapfixes.api.CompassTargets;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceKeyArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.QuartPos;
@@ -55,6 +58,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.CompassItem;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -137,6 +141,9 @@ public class BenchCommand {
                         .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
                             .executes(ctx -> biomeParity(ctx, IntegerArgumentType.getInteger(ctx, "radius")))));
 
+        LiteralArgumentBuilder<CommandSourceStack> target = Commands.literal("target")
+                .executes(BenchCommand::target);
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -148,7 +155,8 @@ public class BenchCommand {
                 .then(adjusters)
                 .then(adjusterRace)
                 .then(tiers)
-                .then(biomeParity));
+                .then(biomeParity)
+                .then(target));
 
     }
 
@@ -488,6 +496,24 @@ public class BenchCommand {
 
 
         String message = "tiers: " + itemId + " MnA resolves " + mnaAnswer + ", fixed " + fixedAnswer + ", cached " + tiered.getCachedTier() + ", " + count + " recipes";
+        MNapBase.LOGGER.info(message);
+        ctx.getSource().sendSuccess(() -> Component.literal(message), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    // The held compass's MnA point and the true target behind it, read with CompassTargets as another mod would.
+    private static int target(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ItemStack stack = ctx.getSource().getPlayerOrException().getMainHandItem();
+        if (!(stack.getItem() instanceof ThaumaturgicCompass)) {
+            ctx.getSource().sendFailure(Component.literal("target: hold a Thaumaturgic or Traveller's Compass"));
+            return 0;
+        }
+        GlobalPos point = stack.hasTag() ? CompassItem.getLodestonePosition(stack.getTag()) : null;
+        String message = "target: " + ThaumaturgicCompass.getTrackedID(stack)
+            + ", MnA point " + (point == null ? "none" : point.pos().toShortString() + " in " + point.dimension().location())
+            + ", target " + CompassTargets.get(stack)
+                .map(found -> found.yQuality() + " " + found.pos().toShortString() + " (" + found.source() + ")")
+                .orElse("none");
         MNapBase.LOGGER.info(message);
         ctx.getSource().sendSuccess(() -> Component.literal(message), false);
         return Command.SINGLE_SUCCESS;

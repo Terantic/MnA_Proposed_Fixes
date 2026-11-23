@@ -7,6 +7,7 @@ import java.util.UUID;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTargetDeliveredEvent;
+import com.terantic.mnapfixes.api.CompassTarget;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -156,17 +157,15 @@ public final class CompassSearches {
 
     // Runs once, on the server thread when the schedulre finishes the job.
     private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
-        if (job.status() == SearchJob.Status.FOUND) {
-            StructureTargets.probe(job.level(), job.structure(), job.resultChunk());
-            MNapBase.LOGGER.info("target check: start chunks from the locate point {}",
-                StructureTargets.startChunks(job.level(), job.structure(), job.result()));
+        CompassTarget target = job.status() == SearchJob.Status.FOUND
+            ? StructureTargets.probe(job.level(), job.structure(), job.resultChunk())
+            : null;
 
-        }
         MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}",
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
             job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none");
-        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure);
+        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure, target);
     }
 
     // The same for a biome job.
@@ -175,12 +174,14 @@ public final class CompassSearches {
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.columns(),
             job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none");
-        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome);
+        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome,
+            job.status() == SearchJob.Status.FOUND ? CompassTarget.biome(job.result()) : null);
+
     }
 
     // Either kind: find the player and the tagged compass, check the result still fits it, and write it.
     private static void handOver(PacedSearch job, UUID playerId, UUID jobId, ResourceLocation key,
-            ThaumaturgicCompass.TrackType type) {
+            ThaumaturgicCompass.TrackType type, CompassTarget target) {
         Running current = running.get(playerId);
         if (current != null && current.job() == job) {
             running.remove(playerId);
@@ -206,6 +207,7 @@ public final class CompassSearches {
         }
         if (job.status() == SearchJob.Status.FOUND) {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_success"));
+            TargetHandoff.offer(job.level().dimension(), job.result(), key, target);            
             ThaumaturgicCompass.setTrackedPosition(stack, job.level().dimension(), job.result(), key, type);
             MinecraftForge.EVENT_BUS.post(new CompassTargetDeliveredEvent(player, stack, key, job.result()));
         } else {
@@ -229,6 +231,7 @@ public final class CompassSearches {
     @SubscribeEvent 
     public static void onServerStopping(ServerStoppingEvent event) {
         running.clear();
+        TargetHandoff.clear();
     }
 
     @SubscribeEvent 

@@ -17,10 +17,14 @@ import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.BiomeSearchJob;
 import com.terantic.mnapfixes.search.StructureTargets;
+import com.terantic.mnapfixes.api.CompassTarget;
+import com.terantic.mnapfixes.search.TargetHandoff;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
@@ -39,6 +43,36 @@ public abstract class WorldUtilsMixin {
             structureId, origin, skipKnown, level.dimension().location());
 
     }
+
+    // Whatever answered (ritual hand-off, Layer 1, vanilla), the point MnA returns here is exactly what
+    // it passes to setTrackedPosition next.  Work out the true target behind it and leave it in the slot
+    @Inject(method = "locateStructure(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Lnet/minecraft/core/BlockPos;",
+        at = @At("RETURN"))
+    private static void mnapfixes$structureTarget(ServerLevel level, BlockPos origin, ResourceLocation structureId,
+            boolean skipKnown, CallbackInfoReturnable<BlockPos> cir) {
+        BlockPos pos = cir.getReturnValue();
+        if (pos == null) {
+            return;
+        }
+        Holder<Structure> structure = level.registryAccess().registryOrThrow(Registries.STRUCTURE)
+            .getHolder(ResourceKey.create(Registries.STRUCTURE, structureId)).orElse(null);
+        if (structure != null) {
+            TargetHandoff.offer(level.dimension(), pos, structureId,
+                StructureTargets.probeLocated(level, structure, pos));
+            }
+        }
+    
+    // The same for biomes: MnA's point is the target itself, its Y the sample height (approximate).
+    @Inject(method = "locateBiome(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/core/BlockPos;",
+        at = @At("RETURN"))
+    private static void mnapfixes$biomeTarget(ServerLevel level, BlockPos origin, ResourceLocation biomeId,
+            CallbackInfoReturnable<BlockPos> cir) {
+                BlockPos pos = cir.getReturnValue();
+                if (pos != null) {
+                    TargetHandoff.offer(level.dimension(), pos, biomeId, CompassTarget.biome(pos));
+            }
+        }
+    
 
     @WrapOperation(
         method = "locateStructure(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Lnet/minecraft/core/BlockPos;",
@@ -78,10 +112,6 @@ public abstract class WorldUtilsMixin {
                     status == SearchJob.Status.RUNNING ? "CAP REACHED" : status,
                     engineMs, job.candidates(), job.confirmations(),
                     status == SearchJob.Status.FOUND ? job.result() : "none");
-
-                if (status == SearchJob.Status.FOUND) {
-                    StructureTargets.probe(level, structure, job.resultChunk());
-                }
                 
                 return status == SearchJob.Status.FOUND ? Pair.of(job.result(), structure) : null;
             }
@@ -94,12 +124,7 @@ public abstract class WorldUtilsMixin {
                 elapsedMs,
                 result == null ? "Not found" : result.getFirst());
 
-            if (result != null) {
-                StructureTargets.probeLocated(level, result.getSecond(), result.getFirst());
-            }
-
             return result;
-
         }
 
     @WrapOperation(

@@ -9,6 +9,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.CompassSearches;
+import com.terantic.mnapfixes.api.CompassTarget;
+import com.terantic.mnapfixes.search.TargetHandoff;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -16,12 +18,16 @@ import com.mna.items.artifice.ThaumaturgicCompass;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.CompassItem;
+import net.minecraft.world.level.Level;
 
 @Mixin(value = ThaumaturgicCompass.class, remap = false )
 public abstract class ThaumaturgicCompassMixin {
@@ -38,6 +44,27 @@ public abstract class ThaumaturgicCompassMixin {
         else
             original.call(tag, key, value);
     }
+
+    // MnA has just written a fresh LodestonePos.  If a target was worked out for exactly this result,
+    // add it inside.  Any later setTrackedPosition replaces LodestonePos, and the extension with it.
+    @Inject(method = "setTrackedPosition", at = @At("RETURN"))
+    private static void mnapfixes$writeTarget(ItemStack stack, ResourceKey<Level> dimension, BlockPos pos,
+            ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
+        try {
+            CompassTarget target = TargetHandoff.take(dimension, pos, key);
+            CompoundTag tag = stack.getTag();
+            if (target == null || tag == null || !tag.contains(CompassItem.TAG_LODESTONE_POS, Tag.TAG_COMPOUND)) {
+                MNapBase.LOGGER.info("compass target: none for {} at {}", key, pos.toShortString());
+                return;
+            }
+            tag.getCompound(CompassItem.TAG_LODESTONE_POS).put(CompassTarget.TAG, target.toTag());
+            MNapBase.LOGGER.info("compass target: wrote {} {} for {}",
+                target.yQuality(), target.pos().toShortString(), key);
+            } catch (RuntimeException e) {
+                MNapBase.LOGGER.error("compass target: write failed for {}", key, e);
+            }
+        }
+    
 
     @ModifyArg(
         method = "search_biome",

@@ -14,7 +14,6 @@ import com.mna.recipes.rituals.RitualRecipe;
 import com.mna.rituals.effects.RitualEffectLocate;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.SearchJob;
-import com.terantic.mnapfixes.search.StructureTargets;
 import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.RitualProgress;
 import com.terantic.mnapfixes.visual.RitualVisuals;
@@ -201,9 +200,6 @@ public abstract class RitualMixin {
                 structureJob.status(), structureJob.steps(), structureJob.workNanos() / 1_000_000,
                 structureJob.candidates(), structureJob.confirmations(),
                 structureJob.longestStepNanos() / 1_000_000, result);
-            if (structureJob.status() == SearchJob.Status.FOUND) {
-                StructureTargets.probe(structureJob.level(), structureJob.structure(), structureJob.resultChunk());
-            }
         } else if (job instanceof BiomeSearchJob biomeJob) {
             MNapBase.LOGGER.info("ritual search: biome {} after {} ticks held, {} ms of work, {} columns, longest step {} ms, result={}",
                 biomeJob.status(), biomeJob.steps(), biomeJob.workNanos() / 1_000_000, biomeJob.columns(),

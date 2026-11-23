@@ -6,13 +6,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.Set;
 
 import com.terantic.mnapfixes.mixin.ShipwreckPieceAccessor;
 import com.terantic.mnapfixes.mixin.TemplateStructurePieceAccessor;
+import com.terantic.mnapfixes.mixin.ScatteredFeaturePieceAccessor;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.ScatteredFeaturePiece;
@@ -24,21 +27,35 @@ import net.minecraft.world.level.levelgen.structure.structures.IglooPieces;
 import net.minecraft.world.level.levelgen.structure.structures.OceanRuinPieces;
 import net.minecraft.world.level.levelgen.structure.structures.ShipwreckPieces;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureType;
 
-// Where vanilla puts the pieces whose height is only decided at placement, using the terrain
-// generator's heights instead of the world's (the generator gives the same answer before and after placement).
-// Each rule copies that piece class's own postProcess.  Log only for now.
+// Where a structure's pieces really are: the saved box where it is final, otherwise where vanilla's own placement
+// rule would put the piece, using the terrain generator's heights (the same answer before and after placement).
+// Any estimated piece makes the whole result approximate.
 public class PlacementEstimate {
 
     // The estimated box of the whole structure, the rules used, and how many generator columns were read.
-    public record Result(BoundingBox box, String rules, int columns) {}
+    public record Result(BoundingBox box, String rules, int columns, boolean exact) {}
 
     // One generator height; pieces that share a column read it once.
     private record Column(Heightmap.Types type, int x, int z) {}
 
+    // The Y vanilla build shipwrecks, ocean ruins, igloos, and buried treasure at; until placement sets the real one.
+    private static final int PLACEHOLDER_Y = 90;
+
+    // Types whose pieces get their Y when the structure is assembled and never move at placement. Jigsaw isn't
+    // listed: its piece class catches it, modded jigsaw types included.
+    private static final Set<StructureType<?>> ASSEMBLY_TYPES = Set.of(StructureType.FORTRESS,
+        StructureType.STRONGHOLD, StructureType.MINESHAFT, StructureType.OCEAN_MONUMENT,
+        StructureType.WOODLAND_MANSION, StructureType.END_CITY, StructureType.RUINED_PORTAL,
+        StructureType.NETHER_FOSSIL);
+
     private final ServerLevel level;
     private final Map<Column, Integer> heights = new HashMap<>();
     private final TreeSet<String> rules = new TreeSet<>();
+
+    private boolean exact = true;
 
     private PlacementEstimate(ServerLevel level) {
         this.level = level;
@@ -51,7 +68,7 @@ public class PlacementEstimate {
             boxes.add(estimate.pieceBox(piece, start));
         }
         return new Result(BoundingBox.encapsulatingBoxes(boxes).orElseThrow(),
-            String.join(", ", estimate.rules), estimate.heights.size());
+            String.join(", ", estimate.rules), estimate.heights.size(), estimate.exact);
     }
 
 
@@ -59,55 +76,82 @@ public class PlacementEstimate {
     // move() changes the piece's *own* box.
     private BoundingBox pieceBox(StructurePiece piece, StructureStart start) {
         BoundingBox box = StructureTargets.pieceBox(level, piece);
-        if (piece instanceof DesertPyramidPiece) {
-            // Lowest ground over the footprint, minus a random 0-2 (we take 1).
-            rules.add("lowest ground");
-            int y = lowest(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, box.minX(), box.minZ(), box.maxX(), box.maxZ()) - 1;
-            return box.moved(0, y - box.minY(), 0);
+        if (piece instanceof PoolElementStructurePiece) {
+            return saved("jigsaw", box);
         }
         if (piece instanceof ScatteredFeaturePiece) {
-            // Swamp hut, jungle temple--average ground over footprint.
-            rules.add("average ground");
+            if (((ScatteredFeaturePieceAccessor) piece).mnapfixes$getHeightPosition() >= 0) {
+                return saved("placed scattered", box);
+            }
+            if (piece instanceof DesertPyramidPiece) {
+                // Lowest ground over the footprint, minus a random 0-2 (-1 in this case).
+                int y = lowest(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, box.minX(), box.minZ(), box.maxX(), box.maxZ()) -1;
+                return estimated("lowest ground", box.moved(0, y - box.minY(), 0));
+            }
+            // Swamp hut, jungle temple: average ground over footprint.
             int y = average(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, box.minX(), box.minZ(), box.maxX(), box.maxZ());
-            return box.moved(0, y - box.minY(), 0);
+            return estimated("average ground", box.moved(0, y - box.minY(), 0));
         }
         if (piece instanceof ShipwreckPieces.ShipwreckPiece) {
             TemplateStructurePieceAccessor template = (TemplateStructurePieceAccessor) piece;
             BlockPos from = template.mnapfixes$getTemplatePosition();
+            if (from.getY() != PLACEHOLDER_Y) {
+                return saved("placed shipwreck", box);
+            }
             Vec3i size = template.mnapfixes$getTemplate().getSize();
             int toX = from.getX() + size.getX() - 1;
             int toZ = from.getZ() + size.getZ() - 1;
-            int y;
             if (((ShipwreckPieceAccessor) piece).mnapfixes$isBeached()) {
                 // Lowest surface over the unrotated footprint, minus half the height, minus a random 0-2 (we use 1 here).
-                rules.add("beached shipwreck");
-                y = lowest(Heightmap.Types.WORLD_SURFACE_WG, from.getX(), from.getZ(), toX, toZ) - size.getY() / 2 - 1;
-            } else {
-                // Average sea floor over the unrotated footprint
-                rules.add("shipwreck");
-                y = average(Heightmap.Types.OCEAN_FLOOR_WG, from.getX(), from.getZ(), toX, toZ);
-            }
-            return box.moved(0, y - from.getY(), 0);
+                int y = lowest(Heightmap.Types.WORLD_SURFACE_WG, from.getX(), from.getZ(), toX, toZ) - size.getY() / 2 - 1;
+                return estimated("beached shipwreck", box.moved(0, y - from.getY(), 0));
+            } 
+            // Average sea floor over unrotated footprint.
+            int y = average(Heightmap.Types.OCEAN_FLOOR_WG, from.getX(), from.getZ(), toX, toZ);
+            return estimated("shipwreck", box.moved(0, y - from.getY(), 0));
         }
         if (piece instanceof OceanRuinPieces.OceanRuinPiece) {
-            // Sea floor at the template column--vanilla then refines it from the real blocks--which we can't.
-            rules.add("ocean ruin");
             BlockPos from = ((TemplateStructurePieceAccessor) piece).mnapfixes$getTemplatePosition();
+            if (from.getY() != PLACEHOLDER_Y) {
+                return saved("placed ocean ruin", box);
+            }
+            // Sea floor at the template column; vanilla then refines it from the real blocks, which we can't.
             int y = height(Heightmap.Types.OCEAN_FLOOR_WG, from.getX(), from.getZ());
-            return box.moved(0, y - from.getY(), 0);
+            return estimated("ocean ruin", box.moved(0, y - from.getY(), 0));
         }
         if (piece instanceof IglooPieces.IglooPiece) {
-            rules.add("igloo");
-            return box.moved(0, iglooShift(start), 0);
+            // Never saved: placement moves the igloo to the surface, then puts Y 90 back.
+            return estimated("igloo", box.moved(0, iglooShift(start), 0));
         }
         if (piece instanceof BuriedTreasurePieces.BuriedTreasurePiece) {
-            // Sea floor at the chest column--which vanilla digs down to stone--which we can't do.
-            rules.add("buried treasure");
+            if (box.minY() != PLACEHOLDER_Y) {
+                // Placed: the box is now the chest itself.
+                return saved("placed buried treasure", box);
+            }
+            // Sea floor at the chest column; vanilla then digs down to stone, which we can't.
             int y = height(Heightmap.Types.OCEAN_FLOOR_WG, box.minX(), box.minZ());
-            return box.moved(0, y - box.minY(), 0);
+            return estimated("buried treasure", box.moved(0, y - box.minY(), 0));
         }
-        // Jigsaw, fortress, stronghold, etc - The height was set when the structure was built.
-        rules.add("as built");
+        if (ASSEMBLY_TYPES.contains(start.getStructure().type())) {
+            // Fortress, stronghold, etc.: the Y was set when the structure was built.
+            return saved("as built", box);
+        }
+        // Not classified yet (a modded type, or a vanilla one Lithostitched wraps): the box as saved, labelled
+        // approximate, with the type named in the rules so it can be classified.
+        return estimated("unclassified " + level.registryAccess().registryOrThrow(Registries.STRUCTURE_TYPE)
+            .getKey(start.getStructure().type()), box);
+    }
+
+    // A piece whose saved box is final.
+    private BoundingBox saved(String rule, BoundingBox box) {
+        rules.add(rule);
+        return box;
+    }
+
+    // A piece whose box is only estimated; the whole result becomes approximate
+    private BoundingBox estimated(String rule, BoundingBox box) {
+        rules.add(rule);
+        exact = false;
         return box;
     }
 
