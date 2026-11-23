@@ -4,7 +4,8 @@
 	"package": "com.terantic.mnapfixes.mixin",
 	"compatibilityLevel": "JAVA_17",
 	"refmap": "mnapfixes.refmap.json",
-	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor", "ChunkGeneratorAccessor", "CuriosInteropMixin", "RitualMixin", "SpellCasterMixin", "SpellCasterAccessor"],
+	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor", "ChunkGeneratorAccessor", "CuriosInteropMixin", 
+					"RitualMixin", "SpellCasterMixin", "SpellCasterAccessor", "ScatteredFeaturePieceAccessor", "TemplateStructurePieceAccessor", "ShipwreckPieceAccessor"],
 	"client": ["GuiLodestarV2Mixin", "ClientEventHandlerMixin", "ClientMessageHandlerMixin"],
 	"injectors": { "defaultRequire": 1 }
 }
