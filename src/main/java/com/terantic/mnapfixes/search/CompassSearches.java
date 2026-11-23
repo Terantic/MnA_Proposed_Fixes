@@ -156,6 +156,9 @@ public final class CompassSearches {
 
     // Runs once, on the server thread when the schedulre finishes the job.
     private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
+        if (job.status() == SearchJob.Status.FOUND) {
+            StructureTargets.probe(job.level(), job.structure(), job.resultChunk());
+        }
         MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}",
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
             job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,

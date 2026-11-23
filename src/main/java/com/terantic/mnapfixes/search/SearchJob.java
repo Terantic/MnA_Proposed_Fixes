@@ -29,6 +29,7 @@ public class SearchJob implements PacedSearch {
     private final ServerLevel level;
     private final Holder<Structure> structure;
     private final BlockPos origin;
+    private ChunkPos resultChunk;
     private final int maxRing;
     private final Set<Holder<Structure>> structures;
     private final RandomSpreadStructurePlacement placement;
@@ -118,7 +119,7 @@ public class SearchJob implements PacedSearch {
         candidates++;
         CandidateCheck.Result outcome = check.check(chunk);
         if (outcome == CandidateCheck.Result.FOUND) {
-            finish(placement.getLocatePos(chunk));
+            finish(placement.getLocatePos(chunk), chunk);
         } else if (outcome == CandidateCheck.Result.NEEDS_CHUNK) {
             // Vanilla's own code from here: loads the chunk to STRUCTURE_STARTS, and in skip known mode claims the start.
             long start = System.nanoTime();
@@ -127,13 +128,14 @@ public class SearchJob implements PacedSearch {
             confirmNanos += System.nanoTime() - start;
             confirmations++;
             if (found != null) {
-                finish(found.getFirst());
+                finish(found.getFirst(), chunk);
             }
         }
     }
 
-    private void finish(BlockPos pos) {
+    private void finish(BlockPos pos, ChunkPos chunk) {
         result = pos;
+        resultChunk = chunk;
         status = Status.FOUND;
     }
 
@@ -169,6 +171,10 @@ public class SearchJob implements PacedSearch {
 
     public BlockPos result() {
         return result;
+    }
+
+    public ChunkPos resultChunk() {
+        return resultChunk;
     }
 
     public int candidates() {
