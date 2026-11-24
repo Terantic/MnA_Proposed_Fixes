@@ -161,10 +161,14 @@ public final class CompassSearches {
             ? StructureTargets.probe(job.level(), job.structure(), job.resultChunk())
             : null;
 
-        MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}",
+        MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}",
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
             job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,
-            job.status() == SearchJob.Status.FOUND ? job.result() : "none");
+            job.status() == SearchJob.Status.FOUND ? job.result() : "none",
+            job.presence());
+        if (job.status() == SearchJob.Status.FOUND) {
+            FootprintProbe.probe(job.level(), job.structure(), job.resultChunk(), job.presence());
+        }
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure, target);
     }
 

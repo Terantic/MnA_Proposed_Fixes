@@ -6,7 +6,7 @@
 	"refmap": "mnapfixes.refmap.json",
 	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor", "ChunkGeneratorAccessor", "CuriosInteropMixin", 
 					"RitualMixin", "SpellCasterMixin", "SpellCasterAccessor", "ScatteredFeaturePieceAccessor", "TemplateStructurePieceAccessor", "ShipwreckPieceAccessor",
-					"StructurePlacementAccessor"],
+					"StructurePlacementAccessor", "ChunkMapAccessor"],
 	"client": ["GuiLodestarV2Mixin", "ClientEventHandlerMixin", "ClientMessageHandlerMixin"],
 	"injectors": { "defaultRequire": 1 }
 }

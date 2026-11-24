@@ -14,6 +14,7 @@ import net.minecraft.core.HolderSet;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureCheckResult;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
@@ -39,6 +40,7 @@ public class SearchJob implements PacedSearch {
 
     private Status status = Status.RUNNING;
     private BlockPos result;
+    private StructureCheckResult presence;
     private int candidates;
     private int confirmations;
     private long confirmNanos;
@@ -135,6 +137,7 @@ public class SearchJob implements PacedSearch {
 
     private void finish(BlockPos pos, ChunkPos chunk) {
         result = pos;
+        presence = check.lastPresence();
         resultChunk = chunk;
         status = Status.FOUND;
     }
@@ -175,6 +178,12 @@ public class SearchJob implements PacedSearch {
 
     public ChunkPos resultChunk() {
         return resultChunk;
+    }
+
+    // Vanilla's presence answer behind a FOUND result: START_PRESENT (a start already saved or loaded) or
+    // CHUNK_LOAD_NEEDED (none known, so confirmed by loading the chunk). Null until something is found.
+    public StructureCheckResult presence() {
+        return presence;
     }
 
     public int candidates() {
