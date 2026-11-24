@@ -16,6 +16,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.ScatteredFeaturePiece;
@@ -51,6 +52,17 @@ public class PlacementEstimate {
         StructureType.WOODLAND_MANSION, StructureType.END_CITY, StructureType.RUINED_PORTAL,
         StructureType.NETHER_FOSSIL);
 
+    // Modded types checked the same way (7.6c, their bytecode): every piece's box is set while the structure is
+    // assembled and never changes at placement. Matched by registry ID, since the addon can't compile against them.
+    private static final Set<ResourceLocation> MODDED_ASSEMBLY_TYPES = Set.of(
+        ResourceLocation.fromNamespaceAndPath("bettermineshafts", "mineshaft"),
+        ResourceLocation.fromNamespaceAndPath("betterdungeons", "spider_dungeon"));
+
+    // Pieces whose box is a reservation, not their shape: Better Mineshafts' entrance reserves its column up to
+    // the world's top and builds only as far as the surface. Left out of the structure's box.
+    private static final Set<ResourceLocation> RESERVATION_PIECES = Set.of(
+        ResourceLocation.fromNamespaceAndPath("bettermineshafts", "bmsverticalentrance"));
+    
     private final ServerLevel level;
     private final Map<Column, Integer> heights = new HashMap<>();
     private final TreeSet<String> rules = new TreeSet<>();
@@ -65,6 +77,12 @@ public class PlacementEstimate {
         PlacementEstimate estimate = new PlacementEstimate(level);
         List<BoundingBox> boxes = new ArrayList<>();
         for (StructurePiece piece : start.getPieces()) {
+            ResourceLocation pieceType = level.registryAccess().registryOrThrow(Registries.STRUCTURE_PIECE)
+                .getKey(piece.getType());
+            if (RESERVATION_PIECES.contains(pieceType)) {
+                estimate.rules.add("left out " + pieceType);
+                continue;
+            }
             boxes.add(estimate.pieceBox(piece, start));
         }
         return new Result(BoundingBox.encapsulatingBoxes(boxes).orElseThrow(),
@@ -132,14 +150,15 @@ public class PlacementEstimate {
             int y = height(Heightmap.Types.OCEAN_FLOOR_WG, box.minX(), box.minZ());
             return estimated("buried treasure", box.moved(0, y - box.minY(), 0));
         }
-        if (ASSEMBLY_TYPES.contains(start.getStructure().type())) {
-            // Fortress, stronghold, etc.: the Y was set when the structure was built.
+        ResourceLocation type = level.registryAccess().registryOrThrow(Registries.STRUCTURE_TYPE)
+            .getKey(start.getStructure().type());
+        if (ASSEMBLY_TYPES.contains(start.getStructure().type()) || MODDED_ASSEMBLY_TYPES.contains(type)) {
+            // Fortress, stronghold, Better Mineshafts, etc.: the Y was set when the structure was built.
             return saved("as built", box);
         }
         // Not classified yet (a modded type, or a vanilla one Lithostitched wraps): the box as saved, labelled
         // approximate, with the type named in the rules so it can be classified.
-        return estimated("unclassified " + level.registryAccess().registryOrThrow(Registries.STRUCTURE_TYPE)
-            .getKey(start.getStructure().type()), box);
+        return estimated("unclassified " + type, box);
     }
 
     // A piece whose saved box is final.
