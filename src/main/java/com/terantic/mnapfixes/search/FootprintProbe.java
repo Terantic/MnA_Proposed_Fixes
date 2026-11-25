@@ -5,7 +5,6 @@ import java.util.List;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.mixin.ChunkMapAccessor;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
@@ -24,7 +23,8 @@ import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 
-// Phase 8.1, log only: the chunks a found structure covers. 8.1d adds what state each one is in.
+// Dev tool: reads a found structure's whole footprint three ways and logs every chunk
+// and both verdicts, then FootprintCheck's answer as a cross-check. Only /mnapfixes newsearch calls it.
 public class FootprintProbe {
 
     // One footprint chunk, read three ways (8.1). holderLevel is -1 when no holder exists;
@@ -139,26 +139,6 @@ public class FootprintProbe {
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("footprint: failed for chunk {}", startChunk, e);
             return false;
-        }
-    }
-    
-    // The same for a point from MnA's own locate (ritual, compass searches vanilla runs, the capped fallback):
-    // the first start chunk behind the point that holds a start. Server thread only (the holder reads need it).
-    public static void probeLocated(ServerLevel level, Holder<Structure> structure, BlockPos locatePos,
-            StructureCheckResult presence) {
-        if (!level.getServer().isSameThread()) {
-            MNapBase.LOGGER.info("footprint: skipped for locate point {}, not on the server thread", locatePos);
-            return;
-        }
-        try {
-            for (ChunkPos chunk : StructureTargets.startChunks(level, structure, locatePos)) {
-                if (probe(level, structure, chunk, presence)) {
-                    return;
-                }
-            }
-            MNapBase.LOGGER.info("footprint: no start chunk behind locate point {}", locatePos);
-        } catch (RuntimeException e) {
-            MNapBase.LOGGER.error("footprint: failed for locate point {}", locatePos, e);
         }
     }
 

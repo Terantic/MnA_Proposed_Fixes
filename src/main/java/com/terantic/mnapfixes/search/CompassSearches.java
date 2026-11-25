@@ -171,9 +171,6 @@ public final class CompassSearches {
         for (String skip : job.skips()) {
             MNapBase.LOGGER.info("compass result: skipped {}", skip);
         }
-        if (job.status() == SearchJob.Status.FOUND) {
-            FootprintProbe.probe(job.level(), job.structure(), job.resultChunk(), job.presence());
-        }
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure, target);
     }
 

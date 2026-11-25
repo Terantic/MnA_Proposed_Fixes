@@ -2,7 +2,6 @@ package com.terantic.mnapfixes.mixin;
 
 import java.util.function.Predicate;
 
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -20,7 +19,6 @@ import com.terantic.mnapfixes.search.BiomeSearchJob;
 import com.terantic.mnapfixes.search.StructureTargets;
 import com.terantic.mnapfixes.api.CompassTarget;
 import com.terantic.mnapfixes.search.TargetHandoff;
-import com.terantic.mnapfixes.search.FootprintProbe;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -32,15 +30,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.structure.Structure;
-import net.minecraft.world.level.levelgen.structure.StructureCheckResult;
 
 @Mixin(value = WorldUtils.class, remap = false )
 public abstract class WorldUtilsMixin {
-
-    // Vanilla's presence answer behind this locateStructure call's result, carried from the wrap to the RETURN
-    // probe. Null when vanilla ran the search. Server thread only, and the calls never overlap.
-    @Unique
-    private static StructureCheckResult mnapfixes$presence;
 
     @Inject(method = "locateStructure(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Lnet/minecraft/core/BlockPos;",
         at = @At("HEAD"))
@@ -49,7 +41,6 @@ public abstract class WorldUtilsMixin {
 
         MNapBase.LOGGER.info("locateStructure: id={} origin={} skipKnown={} dim={}",
             structureId, origin, skipKnown, level.dimension().location());
-        mnapfixes$presence = null;
 
     }
 
@@ -68,7 +59,6 @@ public abstract class WorldUtilsMixin {
         if (structure != null) {
             TargetHandoff.offer(level.dimension(), pos, structureId,
                 StructureTargets.probeLocated(level, structure, pos));
-            FootprintProbe.probeLocated(level, structure, pos, mnapfixes$presence);
             }
         }
     
@@ -100,7 +90,6 @@ public abstract class WorldUtilsMixin {
                     handedOff.status(), handedOff.steps(),
                     handedOff.status() == SearchJob.Status.FOUND ? handedOff.result() : "none",
                     handedOff.presence());
-                mnapfixes$presence = handedOff.presence();
                 return handedOff.status() == SearchJob.Status.FOUND
                     ? Pair.of(handedOff.result(), structures.get(0))
                     : null;
@@ -127,9 +116,7 @@ public abstract class WorldUtilsMixin {
                     job.presence(), job.mode(), job.skips().size());
                 for (String skip : job.skips()) {
                     MNapBase.LOGGER.info("engine: skipped {}", skip);
-                }
-
-                mnapfixes$presence = job.presence();             
+                }           
                 return status == SearchJob.Status.FOUND ? Pair.of(job.result(), structure) : null;
             }
             
