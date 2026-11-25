@@ -96,8 +96,10 @@ public final class CompassSearches {
         if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Structure, skipKnown)) {
             return true;
         }
+        // MnA's "New Generation Only" (skipGeneratedChunks) gets the real test: never generated, no claims.
         SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
-                BlockPos.containing(player.position()), 100, skipKnown);
+                BlockPos.containing(player.position()), 100,
+                skipKnown ? SearchJob.Mode.NEW_ONLY : SearchJob.Mode.NORMAL);
         UUID playerId = player.getUUID();
         UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Structure, skipKnown);
         SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, SearchJob.HOLD_LIMIT_TICKS, 
@@ -161,11 +163,14 @@ public final class CompassSearches {
             ? StructureTargets.probe(job.level(), job.structure(), job.resultChunk())
             : null;
 
-        MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}",
+        MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}, mode={}, {} skipped ({} us of footprint checks)",
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
             job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none",
-            job.presence());
+            job.presence(), job.mode(), job.skips().size(), job.footprintNanos() / 1_000);
+        for (String skip : job.skips()) {
+            MNapBase.LOGGER.info("compass result: skipped {}", skip);
+        }
         if (job.status() == SearchJob.Status.FOUND) {
             FootprintProbe.probe(job.level(), job.structure(), job.resultChunk(), job.presence());
         }

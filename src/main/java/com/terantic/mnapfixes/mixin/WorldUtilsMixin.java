@@ -115,22 +115,29 @@ public abstract class WorldUtilsMixin {
                 // Engine run goes here.  Guarded by the cap defined in SearchJob currently.
                 Holder<Structure> structure = structures.get(0);
                 SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
-                    origin, radius, skipKnown);
+                    origin, radius, skipKnown ? SearchJob.Mode.NEW_ONLY : SearchJob.Mode.NORMAL);
                 long engineStart = System.nanoTime();
                 SearchJob.Status status = job.step(SearchJob.SYNC_CAP_NANOS);
                 long engineMs = (System.nanoTime() - engineStart) / 1_000_000;
 
-                MNapBase.LOGGER.info("engine: {} in {} ms, {} candidates, {} confirmations, result={}, presence={}",
+                MNapBase.LOGGER.info("engine: {} in {} ms, {} candidates, {} confirmations, result={}, presence={}, mode={}, {} skipped",
                     status == SearchJob.Status.RUNNING ? "CAP REACHED" : status,
                     engineMs, job.candidates(), job.confirmations(),
                     status == SearchJob.Status.FOUND ? job.result() : "none",
-                    job.presence());
+                    job.presence(), job.mode(), job.skips().size());
+                for (String skip : job.skips()) {
+                    MNapBase.LOGGER.info("engine: skipped {}", skip);
+                }
 
                 mnapfixes$presence = job.presence();             
                 return status == SearchJob.Status.FOUND ? Pair.of(job.result(), structure) : null;
             }
             
             long start = System.nanoTime();
+            if (skipKnown) {
+                // N3: a search the engine refuses keeps vanilla's skip-known, which tests claims, not generation.
+                MNapBase.LOGGER.info("locate route: N3, refused search stays vanilla skip-known (claims, not a generation test)");
+            }
             Pair<BlockPos, Holder<Structure>> result = original.call(generator, level, structures, origin, radius, skipKnown);
             long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 

@@ -37,6 +37,7 @@ import com.terantic.mnapfixes.mixin.SpellCasterAccessor;
 import com.terantic.mnapfixes.tier.TierRules;
 import com.terantic.mnapfixes.search.BiomeSearchJob;
 import com.terantic.mnapfixes.api.CompassTargets;
+import com.terantic.mnapfixes.search.FootprintProbe;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -144,6 +145,11 @@ public class BenchCommand {
         LiteralArgumentBuilder<CommandSourceStack> target = Commands.literal("target")
                 .executes(BenchCommand::target);
 
+        LiteralArgumentBuilder<CommandSourceStack> newSearch = Commands.literal("newsearch")
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
+                                .executes(BenchCommand::newSearch)));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -156,8 +162,8 @@ public class BenchCommand {
                 .then(adjusterRace)
                 .then(tiers)
                 .then(biomeParity)
-                .then(target));
-
+                .then(target)
+                .then(newSearch));
     }
 
     private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
@@ -707,6 +713,61 @@ public class BenchCommand {
             source.sendSuccess(() -> Component.literal(summary), false);
         });
         MNapBase.LOGGER.info("bench: {} started:", name);
+        source.sendSuccess(() -> Component.literal(name + ": started"), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    // newsearch prints at most this many skips in chat; the log gets all of them.
+    private static final int NEWSEARCH_CHAT_SKIPS = 10;
+
+    // NEW_ONLY search, paced like the compass (10 ms per tick, 2,400-tick give-up). Prints the
+    // result, each structure skipped as not new with the reason, and the probe's full read of the result.
+    private static int newSearch(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        int rings = IntegerArgumentType.getInteger(ctx, "rings");
+        CommandSourceStack source = ctx.getSource();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        ServerLevel level = source.getLevel();
+        String name = "newsearch " + structure.key().location() + " from " + origin.toShortString() + ", "
+                + rings + " rings";
+
+        RandomSpreadStructurePlacement placement = SearchJob.soleRandomSpread(level, structure);
+        if (placement == null) {
+            source.sendFailure(Component.literal(name + ": not a single random-spread placement; vanilla handles it"));
+            return 0;
+        }
+
+        int startTick = level.getServer().getTickCount();
+        SearchJob job = new SearchJob(level, structure, placement, origin, rings, SearchJob.Mode.NEW_ONLY);
+        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, SearchJob.HOLD_LIMIT_TICKS, done -> {
+            int ticks = level.getServer().getTickCount() - startTick;
+            List<String> skips = done.skips();
+            String found = done.status() == SearchJob.Status.FOUND
+                    ? " at " + done.result().toShortString() + " (" + done.presence() + ")" : "";
+            String summary = name + ": " + done.status() + found
+                    + " | " + done.candidates() + " candidates, " + done.confirmations() + " confirmations ("
+                    + done.confirmNanos() / 1_000_000 + " ms) | " + done.footprintChecks() + " footprint checks ("
+                    + done.footprintNanos() / 1_000 + " us), " + skips.size() + " skipped | "
+                    + ticks + " ticks, work " + done.workNanos() / 1_000_000 + " ms, longest step "
+                    + done.longestStepNanos() / 1_000_000 + " ms";
+            MNapBase.LOGGER.info("bench: {}", summary);
+            source.sendSuccess(() -> Component.literal(summary), false);
+            for (int i = 0; i < skips.size(); i++) {
+                String skip = skips.get(i);
+                MNapBase.LOGGER.info("bench: newsearch skipped {}", skip);
+                if (i < NEWSEARCH_CHAT_SKIPS) {
+                    source.sendSuccess(() -> Component.literal("  skipped " + skip), false);
+                }
+            }
+            if (skips.size() > NEWSEARCH_CHAT_SKIPS) {
+                int more = skips.size() - NEWSEARCH_CHAT_SKIPS;
+                source.sendSuccess(() -> Component.literal("  ... " + more + " more skips in the log"), false);
+            }
+            if (done.status() == SearchJob.Status.FOUND) {
+                FootprintProbe.probe(level, structure, done.resultChunk(), done.presence());
+            }
+        });
+        MNapBase.LOGGER.info("bench: {} started", name);
         source.sendSuccess(() -> Component.literal(name + ": started"), false);
         return Command.SINGLE_SUCCESS;
     }

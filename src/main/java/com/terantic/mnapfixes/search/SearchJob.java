@@ -1,5 +1,6 @@
 package com.terantic.mnapfixes.search;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -27,6 +28,11 @@ public class SearchJob implements PacedSearch {
 
     public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED, GAVE_UP }
 
+    // NORMAL: the nearest structure, generated or not (vanilla's skipKnown = false). SKIP_KNOWN: vanilla's
+    // skip-known search, which claims each hit. NEW_ONLY (Phase 8): a normal-mode search that skips every
+    // structure FootprintCheck finds not new.
+    public enum Mode { NORMAL, SKIP_KNOWN, NEW_ONLY }
+
     private final ServerLevel level;
     private final Holder<Structure> structure;
     private final BlockPos origin;
@@ -34,6 +40,7 @@ public class SearchJob implements PacedSearch {
     private final int maxRing;
     private final Set<Holder<Structure>> structures;
     private final RandomSpreadStructurePlacement placement;
+    private final Mode mode;    
     private final boolean skipKnown;
     private final RingIterator rings;
     private final CandidateCheck check;
@@ -48,6 +55,9 @@ public class SearchJob implements PacedSearch {
     private int ring;
     private long workNanos;
     private long longestStepNanos;
+    private final List<String> skips = new ArrayList<>();
+    private int footprintChecks;
+    private long footprintNanos;
 
     // The engine covers a structure with exactly one random-spread placement; anything else stays with vanilla.
     // Return that placement, or null.
@@ -73,19 +83,26 @@ public class SearchJob implements PacedSearch {
         return null;
     }
 
+    // The form every caller before Phase 8 uses: skipKnown picks SKIP_KNOWN, otherwise NORMAL.
     public SearchJob(ServerLevel level, Holder<Structure> structure, RandomSpreadStructurePlacement placement,
             BlockPos origin, int maxRing, boolean skipKnown) {
+        this(level, structure, placement, origin, maxRing, skipKnown ? Mode.SKIP_KNOWN : Mode.NORMAL);
+    }
+
+    public SearchJob(ServerLevel level, Holder<Structure> structure, RandomSpreadStructurePlacement placement,
+            BlockPos origin, int maxRing, Mode mode) {
         this.level = level;
         this.structure = structure;
         this.origin = origin.immutable();
         this.maxRing = maxRing;
         this.structures = Set.of(structure);
         this.placement = placement;
-        this.skipKnown = skipKnown;
+        this.mode = mode;
+        this.skipKnown = mode == Mode.SKIP_KNOWN;
         long seed = level.getChunkSource().getGeneratorState().getLevelSeed();
         this.rings = new RingIterator(placement, seed, origin, maxRing);
         this.check = new CandidateCheck(level, structure.value(), placement, LevelCache.snapshot(level),
-                new BiomePrecheck(level, structure.value()), skipKnown);
+                new BiomePrecheck(level, structure.value()), this.skipKnown);
     }
     
     // Check candidates until the budget is spent or the search ends.  Always checks at least one, so every
@@ -121,7 +138,7 @@ public class SearchJob implements PacedSearch {
         candidates++;
         CandidateCheck.Result outcome = check.check(chunk);
         if (outcome == CandidateCheck.Result.FOUND) {
-            finish(placement.getLocatePos(chunk), chunk);
+            accept(placement.getLocatePos(chunk), chunk);
         } else if (outcome == CandidateCheck.Result.NEEDS_CHUNK) {
             // Vanilla's own code from here: loads the chunk to STRUCTURE_STARTS, and in skip known mode claims the start.
             long start = System.nanoTime();
@@ -130,9 +147,25 @@ public class SearchJob implements PacedSearch {
             confirmNanos += System.nanoTime() - start;
             confirmations++;
             if (found != null) {
-                finish(found.getFirst(), chunk);
+                accept(found.getFirst(), chunk);
             }
         }
+    }
+
+    // A structure the search would return. In NEW_ONLY mode it must pass FootprintCheck first; if it
+    // doesn't, it's recorded as a skip and the search goes on in ring order.
+    private void accept(BlockPos pos, ChunkPos chunk) {
+        if (mode == Mode.NEW_ONLY) {
+            long start = System.nanoTime();
+            FootprintCheck.Verdict verdict = FootprintCheck.test(level, structure, chunk);
+            footprintNanos += System.nanoTime() - start;
+            footprintChecks++;
+            if (!verdict.isNew()) {
+                skips.add(chunk + " (" + check.lastPresence() + "): " + verdict.why());
+                return;
+            }
+        }
+        finish(pos, chunk);
     }
 
     private void finish(BlockPos pos, ChunkPos chunk) {
@@ -221,5 +254,22 @@ public class SearchJob implements PacedSearch {
     public double progress() {
         return (double) ring / Math.max(1, maxRing);
     }
-    
+
+    public Mode mode() {
+        return mode;
+    }
+
+    // NEW_ONLY: each structure skipped as not new, in ring order, with vanilla's presence answer and the reason.
+    public List<String> skips() {
+        return List.copyOf(skips);
+    }
+
+    public int footprintChecks() {
+        return footprintChecks;
+    }
+
+    public long footprintNanos() {
+        return footprintNanos;
+    }
+
 }

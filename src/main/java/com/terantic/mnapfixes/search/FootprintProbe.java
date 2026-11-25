@@ -1,6 +1,5 @@
 package com.terantic.mnapfixes.search;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import com.terantic.mnapfixes.MNapBase;
@@ -28,12 +27,6 @@ import net.minecraft.world.level.chunk.ImposterProtoChunk;
 // Phase 8.1, log only: the chunks a found structure covers. 8.1d adds what state each one is in.
 public class FootprintProbe {
 
-    // Vanilla only places pieces in chunks within 8 of the start chunk (the STRUCTURE_REFERENCES range).
-    private static final int REFERENCE_RANGE = 8;
-
-    // How the disk spells "full": ChunkSerializer saves the status's registry key as text.
-    private static final String FULL_ON_DISK = "minecraft:full";
-
     // One footprint chunk, read three ways (8.1). holderLevel is -1 when no holder exists;
     // diskStatus is null when the disk has no data for the chunk.
     private record ChunkState(ChunkPos chunk, boolean nowFull,
@@ -56,12 +49,12 @@ public class FootprintProbe {
 
         // N1 (a): any source shows the chunk full.
         boolean fullAnywhere() {
-            return nowFull || holderStatus == ChunkStatus.FULL || FULL_ON_DISK.equals(diskStatus);
+            return nowFull || holderStatus == ChunkStatus.FULL || FootprintCheck.FULL_ON_DISK.equals(diskStatus);
         }
 
         // The test as first designed: getChunkNow, then the disk. Misses full chunks only the holder shows.
         boolean fullByNowOrDisk() {
-            return nowFull || FULL_ON_DISK.equals(diskStatus);
+            return nowFull || FootprintCheck.FULL_ON_DISK.equals(diskStatus);
         }
 
         // N1 (b), for the record: the larger of memory's and disk's inhabited time.
@@ -90,7 +83,7 @@ public class FootprintProbe {
                 SectionPos.blockToSectionCoord(box.minZ()));
             ChunkPos boxMax = new ChunkPos(SectionPos.blockToSectionCoord(box.maxX()),
                 SectionPos.blockToSectionCoord(box.maxZ()));
-            List<ChunkPos> chunks = footprint(boxMin, boxMax, startChunk);
+            List<ChunkPos> chunks = FootprintCheck.footprint(box, startChunk);
             ChunkPos first = chunks.get(0);
             ChunkPos last = chunks.get(chunks.size() - 1);
             MNapBase.LOGGER.info("footprint: start chunk {}, presence {}, start read {} us, real box {}, {} chunks from {} to {}, clipped {}",
@@ -139,6 +132,8 @@ public class FootprintProbe {
                     + "(b) max inhabited {}; prediction {}; {} chunks, {} nowhere, {} scans failed, scans {} us in total, longest {} us",
                 verdict(firstFullAnywhere, chunks), verdict(firstFullNowOrDisk, chunks), holderOnly, maxInhabited,
                 prediction, chunks.size(), nowhere, failedScans, scanMicrosTotal, scanMicrosLongest);
+            FootprintCheck.Verdict check = FootprintCheck.test(level, structure, startChunk);
+            MNapBase.LOGGER.info("footprint check: {}, {}", check.isNew() ? "NEW" : "NOT NEW", check.why());
             return true;
 
         } catch (RuntimeException e) {
@@ -167,22 +162,6 @@ public class FootprintProbe {
         }
     }
 
-
-    // Every chunk from boxMin to boxMax, both corners included, clipped to the start chunk +/- 8.
-    // Row by row: the first entry is the clipped low corner, the last the clipped high corner.
-    private static List<ChunkPos> footprint(ChunkPos boxMin, ChunkPos boxMax, ChunkPos startChunk) {
-        int minX = Math.max(boxMin.x, startChunk.x - REFERENCE_RANGE);
-        int maxX = Math.min(boxMax.x, startChunk.x + REFERENCE_RANGE);
-        int minZ = Math.max(boxMin.z, startChunk.z - REFERENCE_RANGE);
-        int maxZ = Math.min(boxMax.z, startChunk.z + REFERENCE_RANGE);
-        List<ChunkPos> chunks = new ArrayList<>();
-        for (int x = minX; x <= maxX; x++) {
-            for (int z = minZ; z <= maxZ; z++) {
-                chunks.add(new ChunkPos(x, z));
-            }
-        }
-        return chunks;
-    }
     // Reads one chunk three ways without loading it: getChunkNow, the holder (visible map, then the ones
     // being unloaded), and the saved data on disk.
     private static ChunkState readChunk(ServerLevel level, ChunkPos chunk) {
