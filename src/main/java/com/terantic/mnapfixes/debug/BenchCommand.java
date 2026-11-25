@@ -38,6 +38,7 @@ import com.terantic.mnapfixes.tier.TierRules;
 import com.terantic.mnapfixes.search.BiomeSearchJob;
 import com.terantic.mnapfixes.api.CompassTargets;
 import com.terantic.mnapfixes.search.FootprintProbe;
+import com.terantic.mnapfixes.search.BiomePatchProbe;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -150,6 +151,11 @@ public class BenchCommand {
                         .then(Commands.argument("rings", IntegerArgumentType.integer(0, 100))
                                 .executes(BenchCommand::newSearch)));
 
+        LiteralArgumentBuilder<CommandSourceStack> biomeNew = Commands.literal("biomenew")
+                .then(Commands.argument("biome", ResourceLocationArgument.id())
+                        .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
+                                .executes(BenchCommand::biomeNew)));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -163,7 +169,8 @@ public class BenchCommand {
                 .then(tiers)
                 .then(biomeParity)
                 .then(target)
-                .then(newSearch));
+                .then(newSearch)
+                .then(biomeNew));
     }
 
     private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
@@ -860,6 +867,29 @@ public class BenchCommand {
         } else {
             MNapBase.LOGGER.warn("bench: {}", summary);
         }
+        source.sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    // The explored-edge walk for a biome, log only, unpaced (dev single-player only).
+    private static int biomeNew(CommandContext<CommandSourceStack> ctx) {
+        ResourceLocation id = ResourceLocationArgument.getId(ctx, "biome");
+        int radius = IntegerArgumentType.getInteger(ctx, "radius");
+        CommandSourceStack source = ctx.getSource();
+        ServerLevel level = source.getLevel();
+        Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).get(id);
+        if (biome == null) {
+            source.sendFailure(Component.literal("biomenew " + id + ": not a biome"));
+            return 0;
+        }
+        String refusal = BiomeSearchJob.refusal(level);
+        if (refusal != null) {
+            source.sendFailure(Component.literal("biomenew " + id + ": " + refusal));
+            return 0;
+        }
+        // MnA's predicate (WorldUtils.lambda$locateBiome$0), as the compass uses it.
+        String summary = BiomePatchProbe.walk(level, holder -> holder.isBound() && holder.get().equals(biome),
+                BlockPos.containing(source.getPosition()), radius);
         source.sendSuccess(() -> Component.literal(summary), false);
         return Command.SINGLE_SUCCESS;
     }

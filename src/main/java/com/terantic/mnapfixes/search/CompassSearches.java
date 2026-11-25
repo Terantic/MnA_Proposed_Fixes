@@ -172,6 +172,7 @@ public final class CompassSearches {
             MNapBase.LOGGER.info("compass result: skipped {}", skip);
         }
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure, target);
+
     }
 
     // The same for a biome job.
@@ -183,6 +184,10 @@ public final class CompassSearches {
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome,
             job.status() == SearchJob.Status.FOUND ? CompassTarget.biome(job.result()) : null);
 
+        // Probe, log only, after the delivery so it can't hold the result up.
+        if (job.status() == SearchJob.Status.FOUND) {
+            BiomePatchProbe.probe(job.level(), job.foundBiome(), job.result());
+        }
     }
 
     // Either kind: find the player and the tagged compass, check the result still fits it, and write it.

@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.ArrayList;
 
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.mixin.ChunkMapAccessor;
@@ -99,7 +98,7 @@ public final class FootprintCheck {
     
     // Which source shows the chunk full: "now", "holder", or "disk", cheapest first; "scan failed" when the
     // disk read fails (counted as full).  Null when none does.  Loads nothing.
-    private static String fullIn(ServerLevel level, ChunkPos chunk) {
+    static String fullIn(ServerLevel level, ChunkPos chunk) {
         if (level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null) {
             return "now";
         }
