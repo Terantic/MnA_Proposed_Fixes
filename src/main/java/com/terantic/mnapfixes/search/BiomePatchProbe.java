@@ -60,6 +60,9 @@ public final class BiomePatchProbe {
         int changed;
     }
 
+    // The walk's answer: its NEW column (null if none) and the summary line.
+    public record Walk(BlockPos found, String summary) {}
+
     // The whole patch and its verdict, logged.  Server thread only.
     public static void probe(ServerLevel level, Holder<Biome> biome, BlockPos result) {
         ChunkPos start = new ChunkPos(result);
@@ -80,7 +83,7 @@ public final class BiomePatchProbe {
     // early-stopping patch test at each column's first matching height.  NOT NEW goes on to the next column; the
     // walk ends at the first NEW column, the radius, or the work cap.  Unpaced: dev single-player only.  Logs
     // each rejection past #1 and returns the summary.  Server thread only.
-    public static String walk(ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin, int radius) {
+    public static Walk walk(ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin, int radius) {
         long begin = System.nanoTime();
         BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
         Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
@@ -188,7 +191,7 @@ public final class BiomePatchProbe {
             + (memory.changed > 0 ? ", " + memory.changed + " CHANGED" : "")
             + " | total " + (System.nanoTime() - begin) / 1_000_000 + " ms";
         MNapBase.LOGGER.info("biome walk: {}", summary);
-        return summary;
+        return new Walk(found, summary);
     }
 
     // The patch around result: every quart cell at the result's height, four neighbours, out to RADIUS; each

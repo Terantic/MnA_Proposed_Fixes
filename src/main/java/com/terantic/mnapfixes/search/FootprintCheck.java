@@ -42,7 +42,7 @@ public final class FootprintCheck {
     public record Verdict(boolean isNew, String why) {}
 
     // fullIn's answer for a failed disk read. One spelling for the two places that use it.
-    private static final String SCAN_FAILED = "scan failed";
+    static final String SCAN_FAILED = "scan failed";
 
     // One structure: the level and structure objects themselves, and the start chunk.
     private record Key(ServerLevel level, Structure structure, ChunkPos startChunk) {}

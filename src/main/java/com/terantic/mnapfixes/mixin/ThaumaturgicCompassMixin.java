@@ -1,5 +1,7 @@
 package com.terantic.mnapfixes.mixin;
 
+import java.util.List;
+
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,6 +30,12 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.CompassItem;
 import net.minecraft.world.level.Level;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.world.item.TooltipFlag;
 
 @Mixin(value = ThaumaturgicCompass.class, remap = false )
 public abstract class ThaumaturgicCompassMixin {
@@ -80,6 +88,45 @@ public abstract class ThaumaturgicCompassMixin {
         cir.setReturnValue(InteractionResult.PASS);
     }
 
+    // A plain use on a Biome compass toggles "New Generation Only", as MnA's use does for Structure
+    // compasses (offsets 92-137, the same calls).  For a Biome compass MnA's own body then goes straight to its
+    // return (offset 140), so this runs first and lets MnA return as usual.  Server side only, as MnA's toggle.
+    @Inject(method = "use", at = @At("HEAD"), remap = true)
+    private void mnapfixes$toggleBiomeMode(Level level, Player player, InteractionHand hand,
+            CallbackInfoReturnable<InteractionResultHolder<ItemStack>> cir) {
+        if (!CompassSearches.BIOME_NEW_MODE || level.isClientSide() || player.isCrouching()) {
+            return;
+        }
+        ItemStack stack = player.getItemInHand(hand);
+        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
+            return;
+        }
+        boolean mode = !ThaumaturgicCompass.getTrackMode(stack);
+        stack.getOrCreateTag().putBoolean(ThaumaturgicCompass.trackingMode, mode);
+        player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.mode_changed"));
+        MNapBase.LOGGER.info("compass mode: {} set {} ({}) to {}", player.getGameProfile().getName(),
+            ForgeRegistries.ITEMS.getKey(stack.getItem()), ThaumaturgicCompass.getTrackedID(stack),
+            mode ? "New Generation Only" : "New Generation and Existing Chunks");
+    }
+
+    // While the switch is on, a Biome compass's hint says what a plain use now does,
+    // in MnA's own Structure hint text.  MnA's tooltip ends with the hint (offsets 84-120); MagiChem's
+    // Traveller's Compass adds its lines first and calls this method last, so at RETURN the hint is the last
+    // line on both.  Only that exact line is replaced.
+    @Inject(method = "appendHoverText", at = @At("RETURN"), remap = true)
+    private void mnapfixes$biomeModeHint(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag,
+            CallbackInfo ci) {
+        if (!CompassSearches.BIOME_NEW_MODE || tooltip.isEmpty()
+                || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
+            return;
+        }
+        int last = tooltip.size() - 1;
+        if (tooltip.get(last).getContents() instanceof TranslatableContents hint
+                && "item.mna.thaumaturgic_compass.mode_hint_biome".equals(hint.getKey())) {
+            tooltip.set(last, Component.translatable("item.mna.thaumaturgic_compass.mode_hint_structure"));
+        }
+    }
+
     @Inject(method = "search_structure", at = @At("HEAD"), cancellable = true)
     private static void mnapfixes$onSearchStructure(ServerPlayer player, ItemStack stack, boolean skipGeneratedChunks, CallbackInfo ic) {
         if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure) {
@@ -104,9 +151,10 @@ public abstract class ThaumaturgicCompassMixin {
             return;
         }
         try {
-            MNapBase.LOGGER.info("compass search: {} with {}, key={}, biome, origin={}",
+            MNapBase.LOGGER.info("compass search: {} with {}, key={}, biome, newOnly={}, origin={}",
                 player.getGameProfile().getName(), ForgeRegistries.ITEMS.getKey(stack.getItem()),
-                ThaumaturgicCompass.getTrackedID(stack), player.blockPosition());
+                ThaumaturgicCompass.getTrackedID(stack), ThaumaturgicCompass.getTrackMode(stack),
+                player.blockPosition());
             if (CompassSearches.startBiome(player, stack)) {
                 ci.cancel();
             }

@@ -32,6 +32,8 @@ public class BiomeSearchJob implements PacedSearch {
     private final Set<Holder<Biome>> targets;
     private final int[] heights;
     private final Iterator<BlockPos.MutableBlockPos> spiral;
+    // "New Generation Only": the test for each matching column; null in normal mode.
+    private final BiomePatchCheck check;
 
     private SearchJob.Status status = SearchJob.Status.RUNNING;
     private BlockPos result;
@@ -53,8 +55,15 @@ public class BiomeSearchJob implements PacedSearch {
         return null;
     }
 
+    // Normal mode: vanilla's search, as before.
     public BiomeSearchJob(ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin,
             int radius, int horizontalStep, int verticalStep) {
+        this(level, biome, origin, radius, horizontalStep, verticalStep, false);
+    }
+
+    // newOnly: a matching column counts only when BiomePatchCheck finds it new.
+    public BiomeSearchJob(ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin,
+            int radius, int horizontalStep, int verticalStep, boolean newOnly) {
         this.level = level;
         this.origin = origin.immutable();
         this.horizontalStep = horizontalStep;
@@ -68,6 +77,7 @@ public class BiomeSearchJob implements PacedSearch {
         this.maxRing = Math.floorDiv(radius, horizontalStep);
         this.spiral = BlockPos.spiralAround(BlockPos.ZERO, maxRing,
                 Direction.EAST, Direction.SOUTH).iterator();
+        this.check = newOnly ? new BiomePatchCheck(level, source, sampler, targets) : null;
         if (targets.isEmpty()) {
             // Vanilla returns null here without searching: You're not going to find Plains in The End.
             status = SearchJob.Status.NOT_FOUND;
@@ -99,7 +109,8 @@ public class BiomeSearchJob implements PacedSearch {
         return status;
     }
 
-    // Vanilla's loop body for one column: the first matching height wins.
+    // Vanilla's loop body for one column: the first matching height wins.  In new-only mode that height must
+    // also be new; if it isn't, the column is rejected and the search goes on with the next one.
     private void checkColumn(BlockPos offset) {
         columns++;
         int x = origin.getX() + offset.getX() * horizontalStep;
@@ -109,7 +120,11 @@ public class BiomeSearchJob implements PacedSearch {
         for (int y : heights) {
             Holder<Biome> holder = source.getNoiseBiome(quartX, QuartPos.fromBlock(y), quartZ, sampler);
             if (targets.contains(holder)) {
-                result = new BlockPos(x, y, z);
+                BlockPos pos = new BlockPos(x, y, z);
+                if (check != null && !check.isNew(pos)) {
+                    return;
+                }
+                result = pos;
                 found = holder;
                 status = SearchJob.Status.FOUND;
                 return;
@@ -175,6 +190,16 @@ public class BiomeSearchJob implements PacedSearch {
     public double progress() {
         int ring = (int) Math.ceil((Math.sqrt(columns) - 1) / 2);
         return (double) ring / Math.max(1, maxRing);
+    }
+    
+    // True in "New Generation Only".
+    public boolean newOnly() {
+        return check != null;
+    }
+
+    // The new-only check's counters for the logs, or "normal mode".
+    public String checkSummary() {
+        return check == null ? "normal mode" : check.summary();
     }
     
 }

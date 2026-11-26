@@ -156,6 +156,11 @@ public class BenchCommand {
                         .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
                                 .executes(BenchCommand::biomeNew)));
 
+        LiteralArgumentBuilder<CommandSourceStack> biomeNewParity = Commands.literal("biomenewparity")
+                .then(Commands.argument("biome", ResourceLocationArgument.id())
+                        .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
+                                .executes(BenchCommand::biomeNewParity)));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -170,7 +175,8 @@ public class BenchCommand {
                 .then(biomeParity)
                 .then(target)
                 .then(newSearch)
-                .then(biomeNew));
+                .then(biomeNew)
+                .then(biomeNewParity));
     }
 
     private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
@@ -889,8 +895,56 @@ public class BenchCommand {
         }
         // MnA's predicate (WorldUtils.lambda$locateBiome$0), as the compass uses it.
         String summary = BiomePatchProbe.walk(level, holder -> holder.isBound() && holder.get().equals(biome),
-                BlockPos.containing(source.getPosition()), radius);
+                BlockPos.containing(source.getPosition()), radius).summary();
         source.sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    // The real new-only job, paced as the compass runs it, then the probe walk from the same spot.  Their
+    // NEW columns must match: the job's memories may only save work.  Dev single-player only (the walk is unpaced).
+    private static int biomeNewParity(CommandContext<CommandSourceStack> ctx) {
+        ResourceLocation id = ResourceLocationArgument.getId(ctx, "biome");
+        int radius = IntegerArgumentType.getInteger(ctx, "radius");
+        CommandSourceStack source = ctx.getSource();
+        ServerLevel level = source.getLevel();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        String name = "biomenewparity " + id + " from " + origin.toShortString() + ", radius " + radius;
+
+        Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).get(id);
+        if (biome == null) {
+            source.sendFailure(Component.literal(name + ": not a biome"));
+            return 0;
+        }
+        String refusal = BiomeSearchJob.refusal(level);
+        if (refusal != null) {
+            source.sendFailure(Component.literal(name + ": " + refusal));
+            return 0;
+        }
+        // MnA's predicate (WorldUtils.lambda$locateBiome$0), as the compass uses it.
+        Predicate<Holder<Biome>> predicate = holder -> holder.isBound() && holder.get().equals(biome);
+
+        int startTick = level.getServer().getTickCount();
+        BiomeSearchJob job = new BiomeSearchJob(level, predicate, origin, radius, 8, 64, true);
+        // No tick limit, as the compass.
+        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, done -> {
+            int ticks = level.getServer().getTickCount() - startTick;
+            BlockPos engine = done.status() == SearchJob.Status.FOUND ? done.result() : null;
+            BiomePatchProbe.Walk walk = BiomePatchProbe.walk(level, predicate, origin, radius);
+            boolean match = Objects.equals(engine, walk.found());
+            String summary = name + ": " + (match ? "MATCH" : "MISMATCH")
+                    + " | job " + done.status() + " " + describe(engine) + " after " + ticks + " ticks, work "
+                    + done.workNanos() / 1_000_000 + " ms, longest step " + done.longestStepNanos() / 1_000_000
+                    + " ms, " + done.columns() + " columns; check: " + done.checkSummary()
+                    + " | walk " + describe(walk.found());
+            if (match) {
+                MNapBase.LOGGER.info("bench: {}", summary);
+            } else {
+                MNapBase.LOGGER.warn("bench: {}", summary);
+            }
+            source.sendSuccess(() -> Component.literal(summary), false);
+        });
+        MNapBase.LOGGER.info("bench: {} started", name);
+        source.sendSuccess(() -> Component.literal(name + ": started"), false);
         return Command.SINGLE_SUCCESS;
     }
 

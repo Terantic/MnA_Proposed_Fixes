@@ -36,6 +36,10 @@ public final class CompassSearches {
 
     private static final String JOB_TAG = "mnapfixes_job";
 
+    // Biome "New Generation Only" for the whole server (the toggle and the search).  A constant until
+    // Phase 10's config.
+    public static final boolean BIOME_NEW_MODE = true;
+
     // What one player's running search is for.
     private record Running(PacedSearch job, UUID jobId, ResourceLocation key,
             ThaumaturgicCompass.TrackType type, boolean skipKnown) {}
@@ -116,14 +120,16 @@ public final class CompassSearches {
         if (biome == null) {
             return false;
         }
-        if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Biome, false)) {
+        // Biome "New Generation Only" (Phase 8B): the compass's own mode, while the feature is on (BN6).
+        boolean newOnly = BIOME_NEW_MODE && ThaumaturgicCompass.getTrackMode(stack);
+        if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Biome, newOnly)) {
             return true;
         }
         BiomeSearchJob job = new BiomeSearchJob(level, holder -> holder.isBound() && holder.get().equals(biome),
-            player.blockPosition(), 6400, 8, 64);
+            player.blockPosition(), 6400, 8, 64, newOnly);
         UUID playerId = player.getUUID();
-        UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Biome, false);
-        // No tick limit (B2): the end of the spiral is the limit.
+        UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Biome, newOnly);
+        // No tick limit (B2, and D2 for new mode): the end of the spiral is the limit.
         SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, done -> deliverBiome(done, playerId, jobId, key));
         return true;
     }
@@ -177,17 +183,12 @@ public final class CompassSearches {
 
     // The same for a biome job.
     private static void deliverBiome(BiomeSearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
-        MNapBase.LOGGER.info("compass result: biome {} after {} ticks, {} ms of work, {} columns, longest step {} ms, result={}",
+        MNapBase.LOGGER.info("compass result: biome {} after {} ticks, {} ms of work, {} columns, longest step {} ms, result={}, {}",
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.columns(),
             job.longestStepNanos() / 1_000_000,
-            job.status() == SearchJob.Status.FOUND ? job.result() : "none");
+            job.status() == SearchJob.Status.FOUND ? job.result() : "none", job.checkSummary());
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome,
             job.status() == SearchJob.Status.FOUND ? CompassTarget.biome(job.result()) : null);
-
-        // Probe, log only, after the delivery so it can't hold the result up.
-        if (job.status() == SearchJob.Status.FOUND) {
-            BiomePatchProbe.probe(job.level(), job.foundBiome(), job.result());
-        }
     }
 
     // Either kind: find the player and the tagged compass, check the result still fits it, and write it.

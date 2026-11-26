@@ -1,0 +1,147 @@
+package com.terantic.mnapfixes.search;
+
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+
+// Biome "New Generation Only": a matching column is new while no full chunk of its patch lies within
+// RADIUS chunks.  One object per search; it remembers only what can't change during the search.
+// Server thread only.
+final class BiomePatchCheck {
+
+    // how far the fill reaches from the column's chunk, in chunks (a 33 x 33 box).
+    static final int RADIUS = 16;
+
+    // The four neighbours of a chunk: east, west, south, north.
+    private static final int[] STEP_X = { 1, -1, 0, 0 };
+    private static final int[] STEP_Z = { 0, 0, 1, -1 };
+
+    // Every quart cell of a chunk, per axis, the middle one (block 8) first.
+    private static final int[] CELLS = { 2, 0, 1, 3 };
+
+    // A chunk at one quart height.
+    private record Spot(ChunkPos chunk, int quartY) {}
+
+    private final ServerLevel level;
+    private final BiomeSource source;
+    private final Climate.Sampler sampler;
+    private final Set<Holder<Biome>> targets;
+
+    // Columns' (chunk, height) found not new.  Permanent: a rejection rests on a full chunk.
+    private final Set<Spot> rejected = new HashSet<>();
+    // Each chunk's patch membership at a height, once sampled.  Permanent: the biome noise doesn't change.
+    private final Map<Spot, Boolean> inPatch = new HashMap<>();
+    // Chunks seen full.  Permanent: a full chunk never goes back.  "Not full" is never kept.
+    private final Set<ChunkPos> full = new HashSet<>();
+
+    private int checks;
+    private int rejections;
+    private int remembered;
+    private long nanos;
+
+    // The search's own level, biome source, sampler and target set, so the patch is the same biome it matched.
+    BiomePatchCheck(ServerLevel level, BiomeSource source, Climate.Sampler sampler, Set<Holder<Biome>> targets) {
+        this.level = level;
+        this.source = source;
+        this.sampler = sampler;
+        this.targets = targets;
+    }
+
+    // Is the column at this matched position new?
+    boolean isNew(BlockPos column) {
+        long begin = System.nanoTime();
+        checks++;
+        Spot spot = new Spot(new ChunkPos(column), QuartPos.fromBlock(column.getY()));
+        boolean isNew;
+        if (rejected.contains(spot)) {
+            remembered++;
+            isNew = false;
+        } else {
+            isNew = fill(spot.chunk(), spot.quartY());
+            if (!isNew) {
+                rejected.add(spot);
+            }
+        }
+        if (!isNew) {
+            rejections++;
+        }
+        nanos += System.nanoTime() - begin;
+        return isNew;
+    }
+
+    // The patch from start, nearest first; false at the first full patch chunk.
+    private boolean fill(ChunkPos start, int quartY) {
+        Set<ChunkPos> seen = new HashSet<>();
+        ArrayDeque<ChunkPos> queue = new ArrayDeque<>();
+        seen.add(start);
+        queue.add(start);
+        while (!queue.isEmpty()) {
+            ChunkPos chunk = queue.poll();
+            // The column's own chunk is in the patch without a sample: the matching column is in it.
+            if (!chunk.equals(start) && !inPatch(chunk, quartY)) {
+                continue;
+            }
+            if (isFull(chunk)) {
+                return false;
+            }
+            for (int i = 0; i < 4; i++) {
+                ChunkPos next = new ChunkPos(chunk.x + STEP_X[i], chunk.z + STEP_Z[i]);
+                if (next.getChessboardDistance(start) <= RADIUS && seen.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return true;
+    }
+
+    // Does any cell of the chunk at this height hold a target biome?  Remembered.
+    private boolean inPatch(ChunkPos chunk, int quartY) {
+        return inPatch.computeIfAbsent(new Spot(chunk, quartY), spot -> sample(spot.chunk(), spot.quartY()));
+    }
+
+    private boolean sample(ChunkPos chunk, int quartY) {
+        int baseX = QuartPos.fromSection(chunk.x);
+        int baseZ = QuartPos.fromSection(chunk.z);
+        for (int qx : CELLS) {
+            for (int qz : CELLS) {
+                if (targets.contains(source.getNoiseBiome(baseX + qx, quartY, baseZ + qz, sampler))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Full in any source (FootprintCheck.fullIn).  "Full" is remembered; a failed scan counts as full but isn't.
+    private boolean isFull(ChunkPos chunk) {
+        if (full.contains(chunk)) {
+            return true;
+        }
+        String where = FootprintCheck.fullIn(level, chunk);
+        if (where == null) {
+            return false;
+        }
+        if (!FootprintCheck.SCAN_FAILED.equals(where)) {
+            full.add(chunk);
+        }
+        return true;
+    }
+
+    // For the logs.
+    String summary() {
+        return checks + " checks, " + rejections + " not new (" + remembered + " remembered), "
+            + nanos / 1_000 + " us; remembers " + rejected.size() + " rejections, " + inPatch.size()
+            + " chunk samples, " + full.size() + " full chunks";
+    }
+}
