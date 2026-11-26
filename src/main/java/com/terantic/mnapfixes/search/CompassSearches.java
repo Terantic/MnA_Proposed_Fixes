@@ -120,8 +120,8 @@ public final class CompassSearches {
         if (biome == null) {
             return false;
         }
-        // Biome "New Generation Only" (Phase 8B): the compass's own mode, while the feature is on (BN6).
-        boolean newOnly = BIOME_NEW_MODE && ThaumaturgicCompass.getTrackMode(stack);
+        // Biome "New Generation Only": the compass's own mode, while the feature is on.
+        boolean newOnly = isNewOnly(stack, ThaumaturgicCompass.TrackType.Biome);
         if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Biome, newOnly)) {
             return true;
         }
@@ -134,7 +134,14 @@ public final class CompassSearches {
         return true;
     }
 
-    // D2: the same compass asking for the same search again is ignored, with MnA's "Re-searching...".
+    // The mode a search for this compass runs in: its "New Generation Only" flag, for a Biome compass only
+    // while the feature is on.
+    private static boolean isNewOnly(ItemStack stack, ThaumaturgicCompass.TrackType type) {
+        return ThaumaturgicCompass.getTrackMode(stack)
+            && (type != ThaumaturgicCompass.TrackType.Biome || BIOME_NEW_MODE);
+    }
+
+    // The same compass asking for the same search again is ignored, with MnA's "Re-searching...".
     private static boolean isRepeat(ServerPlayer player, ItemStack stack, ResourceLocation key,
             ThaumaturgicCompass.TrackType type, boolean skipKnown) {
         Running previous = running.get(player.getUUID());
@@ -177,8 +184,8 @@ public final class CompassSearches {
         for (String skip : job.skips()) {
             MNapBase.LOGGER.info("compass result: skipped {}", skip);
         }
-        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure, target);
-
+        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure,
+            job.mode() == SearchJob.Mode.NEW_ONLY, target);
     }
 
     // The same for a biome job.
@@ -187,13 +194,13 @@ public final class CompassSearches {
             job.status(), job.steps(), job.workNanos() / 1_000_000, job.columns(),
             job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none", job.checkSummary());
-        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome,
+        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome, job.newOnly(),
             job.status() == SearchJob.Status.FOUND ? CompassTarget.biome(job.result()) : null);
     }
 
     // Either kind: find the player and the tagged compass, check the result still fits it, and write it.
     private static void handOver(PacedSearch job, UUID playerId, UUID jobId, ResourceLocation key,
-            ThaumaturgicCompass.TrackType type, CompassTarget target) {
+            ThaumaturgicCompass.TrackType type, boolean newOnly, CompassTarget target) {
         Running current = running.get(playerId);
         if (current != null && current.job() == job) {
             running.remove(playerId);
@@ -215,6 +222,12 @@ public final class CompassSearches {
                 || !key.equals(ThaumaturgicCompass.getTrackedID(stack))) {
             MNapBase.LOGGER.info("compass delivery: compass now tracks {}, result for {} dropped",
                 ThaumaturgicCompass.getTrackedID(stack), key);
+            return;
+        }
+        // The same for the mode: a toggle during the search (D2 counts the mode as part of the search).
+        if (isNewOnly(stack, type) != newOnly) {
+            MNapBase.LOGGER.info("compass delivery: compass switched to {} during the search, result for {} dropped",
+                newOnly ? "New Generation and Existing Chunks" : "New Generation Only", key);
             return;
         }
         if (job.status() == SearchJob.Status.FOUND) {
