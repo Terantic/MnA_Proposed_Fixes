@@ -151,7 +151,7 @@ dependencies {
     implementation fg.deobf("local:curios-forge:5.14.1+1.20.1")
     implementation fg.deobf("local:geckolib-forge-1.20.1:4.8.4")
 	
-	runtimeOnly fg.deobf("local:magichem:0.5.3-pre6-dev")
+	runtimeOnly fg.deobf("local:magichem:0.5.3-pre6")
     runtimeOnly fg.deobf("local:Terralith:2.5.4")
     runtimeOnly fg.deobf("local:YungsApi-1.20-Forge:4.0.6")
     runtimeOnly fg.deobf("local:YungsBetterDesertTemples-1.20-Forge:3.0.3")

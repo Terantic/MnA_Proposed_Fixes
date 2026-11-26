@@ -7,6 +7,6 @@
 	"mixins": ["WorldUtilsMixin", "ThaumaturgicCompassMixin", "MultiNoiseBiomeSourceAccessor", "ChunkGeneratorAccessor", "CuriosInteropMixin", 
 					"RitualMixin", "SpellCasterMixin", "SpellCasterAccessor", "ScatteredFeaturePieceAccessor", "TemplateStructurePieceAccessor", "ShipwreckPieceAccessor",
 					"StructurePlacementAccessor", "ChunkMapAccessor"],
-	"client": ["GuiLodestarV2Mixin", "ClientEventHandlerMixin", "ClientMessageHandlerMixin"],
+	"client": ["GuiLodestarV2Mixin", "ClientEventHandlerMixin", "ClientMessageHandlerMixin", "CompassNeedleMixin"],
 	"injectors": { "defaultRequire": 1 }
 }
