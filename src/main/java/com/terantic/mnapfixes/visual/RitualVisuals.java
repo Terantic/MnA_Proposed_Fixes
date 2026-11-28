@@ -9,14 +9,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 
-// Placeholder visuals for a 'held' ritual of locating.  Every visual in this class.
-// A real design can just replace things without touching the search itself. Each catches its own errors,
-// runs inside MnA's ritual tick, where an exception would throw up the ritual with its reagents.
-
+// Placeholder visuals for a Ritual of Locating held while its search runs.  Every visual is in this class.
+// A real design can just replace things without touching the search itself.  Each method catches its own
+// errors: progress runs inside MnA's ritual tick, where an exception would quit the ritual and spit out
+// reagents, and found and miss run in the scheduler's end-of-tick callback.
 public final class RitualVisuals {
 
-    // Called once per tick held.  Every five 5icks: a ring of particles whose radius grows as the search moves outward.
-    // Every 20 ticks: a chime whose pitch rises with the search.
+    // Called once per tick held.  Every fifth step of the search: a ring of particles whose
+    // radius grows as the search moves outward.
+    // Every 20th step: a chime whose pitch rises with the search.
     public static void progress(ServerLevel level, BlockPos center, PacedSearch job) {
         try {
             double fraction = job.progress();
@@ -33,14 +34,15 @@ public final class RitualVisuals {
             if (job.steps() % 20 == 0) {
                 level.playSound(null, center, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS,
                     1.0f, (float) (0.5 + 1.5 * fraction));
-            } 
+            }
         } catch (RuntimeException e) {
-                MNapBase.LOGGER.error("RitualVisuals: progress failed", e);       
+            MNapBase.LOGGER.error("RitualVisuals: progress failed", e);
         }
     }
-    
-    // We found a thing.  Make the a line of shinies point towards where the found thing was.  And a player level up ding.
-    // Locate point is Y=0, so horizontal only.
+
+    // We found a thing.  Make the line of shinies point towards where the found thing was.
+    // And a player level up ding.
+    // Horizontal only: a structure's locate point is at Y 0, and a biome's Y is only the sample height.
     public static void found(ServerLevel level, BlockPos center, BlockPos target) {
         try {
             double dx = target.getX() - center.getX();
@@ -61,7 +63,7 @@ public final class RitualVisuals {
         }
     }
 
-    // No target found.  Poof and a villager noise for you.
+    // No target found.  Poof and a disappointed villager noise for you.
     public static void miss(ServerLevel level, BlockPos center) {
         try {
             level.sendParticles(ParticleTypes.LARGE_SMOKE,

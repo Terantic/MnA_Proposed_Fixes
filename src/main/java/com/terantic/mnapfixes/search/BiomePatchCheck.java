@@ -17,10 +17,11 @@ import net.minecraft.world.level.biome.Climate;
 
 // Biome "New Generation Only": a matching column is new while no full chunk of its patch lies within
 // radius chunks (the server config's biomeNewMode.radiusChunks, fixed for the search).  One object per
-// search; it remembers only what can't change during the search.
+// search; it remembers only what can't change during the search.  The patch is the connected run of chunks (by
+// their four neighbours) that hold a target biome at the matched height.  "Full" is FootprintCheck's test.
 final class BiomePatchCheck {
 
-    // How far the fill reaches from the column's chunk, in chunks (16: a 33 x 33 box).
+    // How far the fill reaches from the column's chunk, in chunks (16, the default and maximum: a 33 x 33 box).
     private final int radius;
 
     // The four neighbours of a chunk: east, west, south, north.
@@ -45,12 +46,13 @@ final class BiomePatchCheck {
     // Chunks seen full.  Permanent: a full chunk never goes back.  "Not full" is never kept.
     private final Set<ChunkPos> full = new HashSet<>();
 
+    // For summary(): columns checked, columns found not new, how many of those came from memory, and the time.
     private int checks;
     private int rejections;
     private int remembered;
     private long nanos;
 
-    // The search's own level, biome source, sampler and target set, so the patch is the same biome it matched.
+    // The search's own level, biome source, sampler and target set, so the patch is made of the biomes it matches.
     BiomePatchCheck(ServerLevel level, BiomeSource source, Climate.Sampler sampler, Set<Holder<Biome>> targets,
             int radius) {
         this.level = level;
@@ -112,6 +114,7 @@ final class BiomePatchCheck {
         return inPatch.computeIfAbsent(new Spot(chunk, quartY), spot -> sample(spot.chunk(), spot.quartY()));
     }
 
+    // Samples the chunk's 16 quart cells at this height, middle first, until one holds a target biome.
     private boolean sample(ChunkPos chunk, int quartY) {
         int baseX = QuartPos.fromSection(chunk.x);
         int baseZ = QuartPos.fromSection(chunk.z);
@@ -125,7 +128,8 @@ final class BiomePatchCheck {
         return false;
     }
 
-    // Full in any source (FootprintCheck.fullIn).  "Full" is remembered; a failed scan counts as full but isn't.
+    // Full in any source (FootprintCheck.fullIn).  A full chunk is remembered; a failed scan counts as full this
+    // time only.
     private boolean isFull(ChunkPos chunk) {
         if (full.contains(chunk)) {
             return true;

@@ -7,14 +7,18 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 
-// Where a compass target really is (design 8's mnapfixes_target). pos is the center of the structure's box,
+// Where a compass target really is. pos is the center of the structure's box,
 // or the biome sample. yQuality says how far to trust pos's Y; with UNKNOWN only X and Z mean anything.
 public record CompassTarget(BlockPos pos, YQuality yQuality, Source source) {
 
+    // The compound's key inside LodestonePos.
     public static final String TAG = "mnapfixes_target";
 
+    // EXACT: every piece's height is final.  APPROXIMATE: a height estimated from the terrain generator, or a
+    // biome's sample height.  UNKNOWN: no Y; only X and Z.
     public enum YQuality { EXACT, APPROXIMATE, UNKNOWN }
 
+    // STRUCTURE_START: read from the structure start behind MnA's result.  BIOME: MnA's biome result itself.
     public enum Source { STRUCTURE_START, BIOME }
 
     // A biome result: the sample point itself; its Y is the height that matched, so approximate.

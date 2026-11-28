@@ -7,39 +7,43 @@ import com.terantic.mnapfixes.mixin.ChunkMapAccessor;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkStatus;
-import net.minecraft.world.level.levelgen.structure.BoundingBox;
-import net.minecraft.world.level.levelgen.structure.Structure;
-import net.minecraft.world.level.levelgen.structure.StructureCheckResult;
-import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.visitors.CollectFields;
 import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureCheckResult;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 
-// Dev tool: reads a found structure's whole footprint three ways and logs every chunk
-// and both verdicts, then FootprintCheck's answer as a cross-check. Only /mnapfixes newsearch calls it.
+// Dev tool: reads a found structure's whole footprint three ways, logs each chunk any of them
+// knows, and both verdicts, then FootprintCheck's answer as a cross-check. Only /mnapfixes newsearch calls it.
+// The three ways: the chunk in memory now (getChunkNow), its chunk holder (which still shows a full chunk that
+// has dropped below full ticket level), and the saved data on disk.
 public class FootprintProbe {
 
-    // One footprint chunk, read three ways (8.1). holderLevel is -1 when no holder exists;
+    // One footprint chunk, read three ways. holderLevel is -1 when no holder exists;
     // diskStatus is null when the disk has no data for the chunk.
     private record ChunkState(ChunkPos chunk, boolean nowFull,
             int holderLevel, ChunkStatus holderStatus, long holderInhabited, boolean unloading,
             String diskStatus, long diskInhabited, boolean scanFailed, long scanMicros) {
-
+        // True when any source knows the chunk (or its scan failed): only those get a log line.
         boolean existsAnywhere() {
             return nowFull || holderStatus != null || diskStatus != null || scanFailed;
         }
 
+        // The chunk's log line.
         String describe() {
             String holder = holderLevel < 0 ? "-"
-                : (unloading ? "unloading, " : "") + "lvl " + holderLevel + " " + holderStatus + " inh " + holderInhabited;
+                : (unloading ? "unloading, " : "") + "lvl " + holderLevel + " " + holderStatus + " inh "
+                    + holderInhabited;
             String disk = scanFailed ? "scan failed"
                 : diskStatus == null ? "none"
                 : diskStatus + " inh " + diskInhabited;
@@ -47,7 +51,8 @@ public class FootprintProbe {
                 + " | disk " + disk + " (" + scanMicros + " us)";
         }
 
-        // N1 (a): any source shows the chunk full.
+        // Verdict (a), FootprintCheck's test: any source shows the chunk full.  FootprintCheck also counts a
+        // failed scan as full; here a failed scan is only counted and logged.
         boolean fullAnywhere() {
             return nowFull || holderStatus == ChunkStatus.FULL || FootprintCheck.FULL_ON_DISK.equals(diskStatus);
         }
@@ -57,15 +62,16 @@ public class FootprintProbe {
             return nowFull || FootprintCheck.FULL_ON_DISK.equals(diskStatus);
         }
 
-        // N1 (b), for the record: the larger of memory's and disk's inhabited time.
+        // Verdict (b), logged for the record only: the larger of memory's and disk's inhabited time (how long
+        // players have spent near the chunk).
         long maxInhabited() {
             return Math.max(holderInhabited, diskInhabited);
         }
-
     }
 
-    // Reads the start again (timed), works out its footprint and logs it.  Presence is null when vanilla ran
-    // the search.  Never throws: it runs inside a delivery.
+    // Reads the start again (timed), works out its footprint and logs it, then FootprintCheck's verdict.
+    // presence is the engine's answer for the result (null prints as "n/a").  False when there is no start or
+    // the read failed.  Never throws: it runs in the search's end callback.
     public static boolean probe(ServerLevel level, Holder<Structure> structure, ChunkPos startChunk,
             StructureCheckResult presence) {
         try {
@@ -129,13 +135,12 @@ public class FootprintProbe {
                 prediction = "new, WRONG";
             }
             MNapBase.LOGGER.info("footprint verdict: (a) {}; (a) by getChunkNow + disk only {}; {} chunk(s) full only in the holder; "
-                    + "(b) max inhabited {}; prediction {}; {} chunks, {} nowhere, {} scans failed, scans {} us in total, longest {} us",
+                + "(b) max inhabited {}; prediction {}; {} chunks, {} nowhere, {} scans failed, scans {} us in total, longest {} us",
                 verdict(firstFullAnywhere, chunks), verdict(firstFullNowOrDisk, chunks), holderOnly, maxInhabited,
                 prediction, chunks.size(), nowhere, failedScans, scanMicrosTotal, scanMicrosLongest);
             FootprintCheck.Verdict check = FootprintCheck.test(level, structure, startChunk);
             MNapBase.LOGGER.info("footprint check: {}, {}", check.isNew() ? "NEW" : "NOT NEW", check.why());
             return true;
-
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("footprint: failed for chunk {}", startChunk, e);
             return false;
@@ -185,9 +190,9 @@ public class FootprintProbe {
         return new ChunkState(chunk, nowFull, holderLevel, holderStatus, holderInhabited, unloading,
             diskStatus, diskInhabited, scanFailed, scanMicros);
     }
+
     // "NEW", or "NOT NEW" with the first full chunk (1-based, in the footprint's row-by-row order).
     private static String verdict(int firstFull, List<ChunkPos> chunks) {
         return firstFull < 0 ? "NEW" : "NOT NEW at #" + (firstFull + 1) + " " + chunks.get(firstFull);
     }
-
 }

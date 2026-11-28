@@ -19,12 +19,22 @@ import net.minecraft.world.level.levelgen.structure.StructureCheckResult;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
+// One paced structure search: vanilla's findNearestMapStructure,
+// but it's cut into steps (the "engine" elsewhere in this addon, with BiomeSearchJob
+// for biomes).  Walks candidate chunks ring by ring in vanilla's order (RingIterator),
+// and reaches vanilla's verdict on each one: CandidateCheck first, then vanilla's own
+// chunk-loading check when that can't decide.  Stops at the first hit, at the edge of
+// maxRing, or when it gives up.  Used by the compass and the ritual (paced by
+// SearchScheduler, at most a step per tick), and by any other MnA locate (a single
+// step, under the unpaced cap).
 public class SearchJob implements PacedSearch {
 
-    public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED, GAVE_UP }
+    // FAILED - An exception ended the search.  A ritual then leaves the locate to MnA; elsewhere it's a miss.
+    // GAVE_UP - Step limit ran out.
+    public enum Status { RUNNING, FOUND, NOT_FOUND, FAILED, GAVE_UP }
 
     // NORMAL: the nearest structure, generated or not (vanilla's skipKnown = false). SKIP_KNOWN: vanilla's
-    // skip-known search, which claims each hit. NEW_ONLY (Phase 8): a normal-mode search that skips every
+    // skip-known search, which claims each hit. NEW_ONLY: a normal-mode search that skips every
     // structure FootprintCheck finds not new.
     public enum Mode { NORMAL, SKIP_KNOWN, NEW_ONLY }
 
@@ -35,7 +45,7 @@ public class SearchJob implements PacedSearch {
     private final int maxRing;
     private final Set<Holder<Structure>> structures;
     private final RandomSpreadStructurePlacement placement;
-    private final Mode mode;    
+    private final Mode mode;
     private final boolean skipKnown;
     private final RingIterator rings;
     private final CandidateCheck check;
@@ -57,7 +67,8 @@ public class SearchJob implements PacedSearch {
     // The engine covers a structure with exactly one random-spread placement; anything else stays with vanilla.
     // Return that placement, or null.
     public static RandomSpreadStructurePlacement soleRandomSpread(ServerLevel level, Holder<Structure> structure) {
-        List<StructurePlacement> placements = level.getChunkSource().getGeneratorState().getPlacementsForStructure(structure);
+        List<StructurePlacement> placements = level.getChunkSource().getGeneratorState()
+            .getPlacementsForStructure(structure);
         if (placements.size() == 1 && placements.get(0) instanceof RandomSpreadStructurePlacement spread) {
             return spread;
         }
@@ -78,12 +89,14 @@ public class SearchJob implements PacedSearch {
         return null;
     }
 
-    // The form every caller before Phase 8 uses: skipKnown picks SKIP_KNOWN, otherwise NORMAL.
+    // The boolean form (the ritual and the bench): skipKnown picks SKIP_KNOWN, otherwise NORMAL.
     public SearchJob(ServerLevel level, Holder<Structure> structure, RandomSpreadStructurePlacement placement,
             BlockPos origin, int maxRing, boolean skipKnown) {
         this(level, structure, placement, origin, maxRing, skipKnown ? Mode.SKIP_KNOWN : Mode.NORMAL);
     }
 
+    // And this one takes the mode itself: the closest structure (NORMAL), vanilla's skip-known (SKIP_KNOWN), or
+    // the closest new one (NEW_ONLY).
     public SearchJob(ServerLevel level, Holder<Structure> structure, RandomSpreadStructurePlacement placement,
             BlockPos origin, int maxRing, Mode mode) {
         this.level = level;
@@ -97,11 +110,11 @@ public class SearchJob implements PacedSearch {
         long seed = level.getChunkSource().getGeneratorState().getLevelSeed();
         this.rings = new RingIterator(placement, seed, origin, maxRing);
         this.check = new CandidateCheck(level, structure.value(), placement, LevelCache.snapshot(level),
-                new BiomePrecheck(level, structure.value()), this.skipKnown);
+            new BiomePrecheck(level, structure.value()), this.skipKnown);
     }
-    
+
     // Check candidates until the budget is spent or the search ends.  Always checks at least one, so every
-    // call makes progress; a single expensivecandidate can overrun the budget. An exception ends the search
+    // call makes progress; a single expensive candidate can overrun the budget. An exception ends the search
     // as FAILED instead of escaping into the caller's ticks.
     public Status step(long budgetNanos) {
         long start = System.nanoTime();
@@ -129,13 +142,16 @@ public class SearchJob implements PacedSearch {
         return status;
     }
 
+    // Cheap checks first (CandidateCheck).  Only a NEEDS_CHUNK candidate goes on to vanilla's chunk-loading
+    // check: a "confirmation", counted in confirmations and confirmNanos.
     private void checkCandidate(ChunkPos chunk) {
         candidates++;
         CandidateCheck.Result outcome = check.check(chunk);
         if (outcome == CandidateCheck.Result.FOUND) {
             accept(placement.getLocatePos(chunk), chunk);
         } else if (outcome == CandidateCheck.Result.NEEDS_CHUNK) {
-            // Vanilla's own code from here: loads the chunk to STRUCTURE_STARTS, and in skip known mode claims the start.
+            // Vanilla's own code from here: loads the chunk to STRUCTURE_STARTS,
+            // and in skip-known mode claims the start.
             long start = System.nanoTime();
             Pair<BlockPos, Holder<Structure>> found = ChunkGeneratorAccessor.mnapfixes$getStructureGeneratingAt(
                 structures, level, level.structureManager(), skipKnown, placement, chunk);
@@ -163,6 +179,7 @@ public class SearchJob implements PacedSearch {
         finish(pos, chunk);
     }
 
+    // We record the result and stop.
     private void finish(BlockPos pos, ChunkPos chunk) {
         result = pos;
         presence = check.lastPresence();
@@ -172,16 +189,18 @@ public class SearchJob implements PacedSearch {
 
     public void giveUp() {
         if (status == Status.RUNNING) {
-            status = Status.GAVE_UP; 
+            status = Status.GAVE_UP;
         }
     }
 
-    public void resume(int checked, int heldTicks) {
+    // Upon a reload, we can continue where we left off: walk the rings past the 'checked' candidates without
+    // checking them (they were all misses), and carry the saved step count over.  Call before the first step.
+    public void resume(int checked, int savedSteps) {
         while (candidates < checked && rings.hasNext()) {
             ring = rings.next().ring();
             candidates++;
         }
-        steps = heldTicks;
+        steps = savedSteps;
     }
 
     public ServerLevel level() {
@@ -229,7 +248,7 @@ public class SearchJob implements PacedSearch {
     public int steps() {
         return steps;
     }
-    
+
     public int ring() {
         return ring;
     }
@@ -266,5 +285,4 @@ public class SearchJob implements PacedSearch {
     public long footprintNanos() {
         return footprintNanos;
     }
-
 }

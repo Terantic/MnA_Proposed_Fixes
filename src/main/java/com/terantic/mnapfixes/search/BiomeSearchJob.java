@@ -20,24 +20,29 @@ import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 
-
-// Vanilla's biome search (BiomeSource.findClosestBiome3d) cut into slices: the same spiral object,
+// Vanilla's biome search (BiomeSource.findClosestBiome3d) cut into steps: the same spiral,
 // the same heights, and the same check per column for the same answer.
+// Used by the compass and the ritual for biomes; in "New Generation Only" a match must also pass BiomePatchCheck.
 public class BiomeSearchJob implements PacedSearch {
 
     private final ServerLevel level;
     private final BlockPos origin;
+    // Blocks between neighbouring columns.
     private final int horizontalStep;
     private final BiomeSource source;
     private final Climate.Sampler sampler;
+    // The biomes this level can generate that pass the caller's test.
     private final Set<Holder<Biome>> targets;
+    // The sample heights in each column, nearest the origin's Y first.
     private final int[] heights;
+    // Column offsets, in units of horizontalStep, spiralling out from the origin: vanilla's own iterator.
     private final Iterator<BlockPos.MutableBlockPos> spiral;
     // "New Generation Only": the test for each matching column; null in normal mode.
     private final BiomePatchCheck check;
 
     private SearchJob.Status status = SearchJob.Status.RUNNING;
     private BlockPos result;
+    // Columns checked so far, and the spiral's last ring (radius / horizontalStep).
     private int columns;
     private int maxRing;
     private int steps;
@@ -45,6 +50,10 @@ public class BiomeSearchJob implements PacedSearch {
     private long longestStepNanos;
     private Holder<Biome> found;
 
+    // Why the engine can't take a biome search in this level, or null if it can.  Only on the server thread, and
+    // only for exactly these two biome source classes (multi-noise, and the End's), which run BiomeSource's own
+    // spiral unchanged.  Anything else, such as a subclass or a modded source that may search its own way, stays
+    // with MnA.
     public static String refusal(ServerLevel level) {
         if (!level.getServer().isSameThread()) {
             return "not on the server thread";
@@ -56,7 +65,7 @@ public class BiomeSearchJob implements PacedSearch {
         return null;
     }
 
-    // Normal mode: vanilla's search, as before.
+    // Normal mode: exactly vanilla's search.
     public BiomeSearchJob(ServerLevel level, Predicate<Holder<Biome>> biome, BlockPos origin,
             int radius, int horizontalStep, int verticalStep) {
         this(level, biome, origin, radius, horizontalStep, verticalStep, false);
@@ -74,10 +83,10 @@ public class BiomeSearchJob implements PacedSearch {
         // Vanilla's setup, before its loop.
         this.targets = source.possibleBiomes().stream().filter(biome).collect(Collectors.toUnmodifiableSet());
         this.heights = Mth.outFromOrigin(origin.getY(), level.getMinBuildHeight() + 1,
-                level.getMaxBuildHeight(), verticalStep).toArray();
+            level.getMaxBuildHeight(), verticalStep).toArray();
         this.maxRing = Math.floorDiv(radius, horizontalStep);
         this.spiral = BlockPos.spiralAround(BlockPos.ZERO, maxRing,
-                Direction.EAST, Direction.SOUTH).iterator();
+            Direction.EAST, Direction.SOUTH).iterator();
         this.check = newOnly
             ? new BiomePatchCheck(level, source, sampler, targets, MnapConfig.biomeNewRadiusChunks()) : null;
         if (targets.isEmpty()) {
@@ -86,7 +95,7 @@ public class BiomeSearchJob implements PacedSearch {
         }
     }
 
-    // Check columns until budget is spent or the search ends.  At least one column per call.
+    // Check columns until the budget is spent or the search ends.  At least one column per call.
     public SearchJob.Status step(long budgetNanos) {
         long start = System.nanoTime();
         try {
@@ -141,13 +150,13 @@ public class BiomeSearchJob implements PacedSearch {
     }
 
     // Continue a search saved after 'checked' columns: step the spiral past them without sampling
-    // (they were all checked, with no match), and carry the held-tick count over.  Call before the first step.
-    public void resume(int checked, int heldTicks) {
+    // (they were all checked, with no match), and carry the saved step count over.  Call before the first step.
+    public void resume(int checked, int savedSteps) {
         while (columns < checked && spiral.hasNext()) {
             spiral.next();
             columns++;
         }
-        steps = heldTicks;
+        steps = savedSteps;
     }
 
     public ServerLevel level() {
@@ -178,22 +187,23 @@ public class BiomeSearchJob implements PacedSearch {
         return longestStepNanos;
     }
 
+    // Where the search started; LocateHandoff matches on it.
     public BlockPos origin() {
         return origin;
     }
 
-    // The biome at the result (what villa returns beside the position); null unless FOUND.
+    // The biome at the result (what vanilla returns beside the position); null unless FOUND.
     public Holder<Biome> foundBiome() {
         return found;
     }
 
     // How far out the search has got: the ring of the last column checked, over the last ring.
-    // Ring k ends at column (2k +1)^2, so the ring of column n is the ceiling of (sqrt(n) - 1) / 2.
+    // Ring k ends at column (2k + 1)^2, so the ring of column n is the ceiling of (sqrt(n) - 1) / 2.
     public double progress() {
         int ring = (int) Math.ceil((Math.sqrt(columns) - 1) / 2);
         return (double) ring / Math.max(1, maxRing);
     }
-    
+
     // True in "New Generation Only".
     public boolean newOnly() {
         return check != null;
@@ -203,5 +213,4 @@ public class BiomeSearchJob implements PacedSearch {
     public String checkSummary() {
         return check == null ? "normal mode" : check.summary();
     }
-    
 }

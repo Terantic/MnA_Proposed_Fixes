@@ -9,9 +9,11 @@ import net.minecraft.world.level.Level;
 
 // One-entry slot carrying a target from where it's worked out to MnA's setTrackedPosition, which runs next in the
 // same server-thread call (compass delivery, MnA's compass search, the ritual's compass). Server thread only, so
-// no locking. The hook takes it only for the exact result it was worked out for.
+// no locking. ThaumaturgicCompassMixin's setTrackedPosition hook takes it only for the exact result it was worked
+// out for.
 public final class TargetHandoff {
 
+    // A target and what it was worked out for: the dimension, MnA's locate point, and the tracked ID.
     private record Pending(ResourceKey<Level> dimension, BlockPos pos, ResourceLocation key, CompassTarget target) {}
 
     private static Pending pending;
@@ -21,6 +23,8 @@ public final class TargetHandoff {
         pending = target == null ? null : new Pending(dimension, pos.immutable(), key, target);
     }
 
+    // Empties the slot.  Called at server stop, and by the bench after its own locate, whose target no compass
+    // takes.
     public static void clear() {
         pending = null;
     }

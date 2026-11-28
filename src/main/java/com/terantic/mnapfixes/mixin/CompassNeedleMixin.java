@@ -16,7 +16,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
-// M1.4: MnA's own Thaumaturgic Compass needle (the anonymous ClampedItemPropertyFunction that
+// With this mixin, MnA's own Thaumaturgic Compass needle (the anonymous ClampedItemPropertyFunction that
 // ManaAndArtifice.clientInit registers as "angle") points at the true target's X and Z when the
 // compass has one: the same point MagiChem's Traveller's Compass uses. Client only.
 @Mixin(targets = "com.mna.ManaAndArtifice$1")
@@ -39,5 +39,4 @@ public abstract class CompassNeedleMixin {
         }
         return new BlockPos(target.get().pos().getX(), pos.getY(), target.get().pos().getZ());
     }
-    
 }

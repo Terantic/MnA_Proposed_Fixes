@@ -20,7 +20,7 @@ public final class MnapConfig {
     private static final ForgeConfigSpec.BooleanValue BIOME_NEW_MODE;
     private static final ForgeConfigSpec.IntValue BIOME_NEW_RADIUS;
     private static final ForgeConfigSpec.BooleanValue DEBUG_COMMANDS;
-    private static final ForgeConfigSpec.IntValue SEARCHES_PER_TICK;        
+    private static final ForgeConfigSpec.IntValue SEARCHES_PER_TICK;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -118,16 +118,17 @@ public final class MnapConfig {
         return value(BIOME_NEW_MODE);
     }
 
-    // How far the new-only check looks from a match, in chunks.  Read once, when the search starts.
+    // How far the biome "New Generation Only" check looks from a match, in chunks.  Read once, when the search starts.
     public static int biomeNewRadiusChunks() {
         return value(BIOME_NEW_RADIUS);
     }
 
-    // The /mnapfixes developer commands on or off (CF6).  Checked at each use, and whenever a command list is sent.
+    // The /mnapfixes developer commands on or off.  Checked at each use, and whenever a command list is sent.
     public static boolean debugCommandsEnabled() {
         return value(DEBUG_COMMANDS);
     }
 
+    // Log every setting each time Forge loads or reloads the file.
     public static void onLoad(ModConfigEvent.Loading event) {
         log("loaded", event);
     }

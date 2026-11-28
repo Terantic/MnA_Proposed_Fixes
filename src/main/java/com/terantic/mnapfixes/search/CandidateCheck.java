@@ -7,30 +7,41 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureCheckResult;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
+// Judges one candidate chunk of a structure search, cheapest test first.  Two shortcuts that need no terrain:
+// the placement's own rule (frequency, exclusion zones), which vanilla's worldgen applies before it builds a
+// start but vanilla's locate never asks; and BiomePrecheck.  Whatever they don't reject goes to vanilla's own
+// presence check, and whatever that can't settle needs the chunk itself.
 public class CandidateCheck {
 
+    // REJECTED_BY_*: no start here, and which test said so.  FOUND: vanilla's presence check found a start
+    // (not in skip-known mode).  NEEDS_CHUNK: only the chunk can tell; vanilla's check couldn't decide, or in
+    // skip-known mode the start has to be loaded to claim it.
     public enum Result { REJECTED_BY_PLACEMENT, REJECTED_BY_BIOME, REJECTED_BY_VANILLA, FOUND, NEEDS_CHUNK }
-    
+
     private final ServerLevel level;
     private final Structure structure;
     private final StructurePlacement placement;
+    // The level's seeded placement state, which isStructureChunk reads.
     private final ChunkGeneratorStructureState state;
+    // Which regions hold saved chunks; the shortcuts only run where none do.
     private final RegionSnapshot snapshot;
     private final BiomePrecheck precheck;
+    // Vanilla's skip-known flag, passed on to its presence check.
     private final boolean skipKnown;
     private StructureCheckResult lastPresence;
 
     public CandidateCheck(ServerLevel level, Structure structure, StructurePlacement placement,
-            RegionSnapshot snapshot, BiomePrecheck  precheck, boolean skipKnown) {
-                this.level = level;
-                this.structure = structure;
-                this.placement = placement;
-                this.state = level.getChunkSource().getGeneratorState();
-                this.snapshot = snapshot;
-                this.precheck = precheck;
-                this.skipKnown = skipKnown;
-            }
-    
+            RegionSnapshot snapshot, BiomePrecheck precheck, boolean skipKnown) {
+        this.level = level;
+        this.structure = structure;
+        this.placement = placement;
+        this.state = level.getChunkSource().getGeneratorState();
+        this.snapshot = snapshot;
+        this.precheck = precheck;
+        this.skipKnown = skipKnown;
+    }
+
+    // The verdict for one candidate.  Also keeps vanilla's presence answer for lastPresence().
     public Result check(ChunkPos chunk) {
         // Both shortcuts describe what today's worldgen *would* build.  Saved data may come from
         // older worldgen, and vanilla reads it first, so regions with data go straight to vanilla.

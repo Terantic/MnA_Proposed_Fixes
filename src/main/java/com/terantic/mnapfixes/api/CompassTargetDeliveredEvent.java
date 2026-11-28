@@ -4,9 +4,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+
 import net.minecraftforge.eventbus.api.Event;
 
-// Posted on MinecraftForge.EVENT_BUS (server thread) right after a paced compass search wrote its target to the stack.
+// Posted on MinecraftForge.EVENT_BUS (server thread) right after a paced compass
+// search wrote its result to the stack.  target is the position MnA tracks (for a
+// structure, MnA's locate point; for a biome, the matching sample); the true target,
+// when one was worked out, is read with CompassTargets.get(stack).  key is the
+// tracked structure or biome ID.
 public class CompassTargetDeliveredEvent extends Event {
 
     private final ServerPlayer player;
@@ -36,5 +41,4 @@ public class CompassTargetDeliveredEvent extends Event {
     public BlockPos getTarget() {
         return target;
     }
-    
 }

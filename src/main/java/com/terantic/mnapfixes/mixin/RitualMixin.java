@@ -14,13 +14,13 @@ import com.mna.recipes.rituals.RitualRecipe;
 import com.mna.rituals.effects.RitualEffectLocate;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.config.MnapConfig;
+import com.terantic.mnapfixes.search.BiomeSearchJob;
+import com.terantic.mnapfixes.search.LocateHandoff;
+import com.terantic.mnapfixes.search.PacedSearch;
+import com.terantic.mnapfixes.search.RitualProgress;
 import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.SearchScheduler;
-import com.terantic.mnapfixes.search.LocateHandoff;
-import com.terantic.mnapfixes.search.RitualProgress;
 import com.terantic.mnapfixes.visual.RitualVisuals;
-import com.terantic.mnapfixes.search.BiomeSearchJob;
-import com.terantic.mnapfixes.search.PacedSearch;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -34,27 +34,35 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
+// Holds a Ritual of Locating in PROCESSING_RITUAL while its paced search runs,
+// then hands the answer to MnA.  It saves progress too, so reloads work!
 @Mixin(value = Ritual.class, remap = false)
 public abstract class RitualMixin {
 
-    @Shadow 
+    // I need to know if the ritual is actually a Locate one.
+    @Shadow
     protected abstract NonNullList<RitualEffect> getHandlers();
 
-    // Don't mind me, just making a per-ritual state here to add.
+    // Don't mind me, just making a per-ritual state here to add.  One at a time.
+    // Set on the first processing tick, once this ritual has been checked (and routed, if it's a Ritual of
+    // Locating).  Not saved: after a reload the check runs again and RitualProgress resumes the search.
     @Unique
     private boolean mnapfixes$routed;
 
+    // This ritual's paced search; null while MnA does the locate itself.
     @Unique
     private PacedSearch mnapfixes$job;
 
     // The link's biome ID while a biome search runs; it goes to the hand-off with the job.
-    @Unique 
+    @Unique
     private ResourceLocation mnapfixes$biome;
 
-    // The structure search's give-up limit, copied when the job is built, so a running search keeps it (CF3).
+    // The structure search's give-up limit, copied when the job is built, so a config reload doesn't change
+    // the limit of a search already running.
     @Unique
     private int mnapfixes$giveUpSteps;
 
+    // We'll take it from here, MnA--paced search is go.
     @Inject(method = "logic_processRitual", at = @At("HEAD"), cancellable = true)
     private void mnapfixes$onProcessRitual(CallbackInfo ci) {
         Ritual self = (Ritual) (Object) this;
@@ -85,8 +93,8 @@ public abstract class RitualMixin {
         if (mnapfixes$job != null) {
             PacedSearch job = mnapfixes$job;
             if (job.status() == SearchJob.Status.RUNNING) {
-                // RT1: the scheduler steps the search in its turn, at the end of this tick.  Structure searches give
-                // up at the copied limit (RT3); biome searches run to the edge of their spiral.
+                // The scheduler steps the search in its turn, at the end of this tick.  Structure searches give
+                // up at the copied limit; biome searches run to the edge of their spiral.
                 BlockPos pos = self.blockPosition();
                 SearchScheduler.ask(job, job instanceof BiomeSearchJob ? Integer.MAX_VALUE : mnapfixes$giveUpSteps,
                     () -> mnapfixes$finished(job, pos));
@@ -111,7 +119,7 @@ public abstract class RitualMixin {
         }
     }
 
-    // MnA's body has been returned--we no longer need this handoff.  Clean it up.
+    // MnA's method has returned, so the hand-off has been taken or wasn't wanted.  Clean it up.
     @Inject(method = "logic_processRitual", at = @At("RETURN"))
     private void mnapfixes$afterProcessRitual(CallbackInfo ci) {
         LocateHandoff.clear();
@@ -140,11 +148,11 @@ public abstract class RitualMixin {
                 MNapBase.LOGGER.info("ritual search: resumed at {} candidates, {} steps",
                     job.candidates(), job.steps());
             }
-            mnapfixes$giveUpSteps = MnapConfig.structureGiveUpSteps();            
+            mnapfixes$giveUpSteps = MnapConfig.structureGiveUpSteps();
             mnapfixes$job = job;
             return;
         }
-        // Not a structure: MnA tries the key as a biome next (RitualEffectLocate, offset 107).
+        // Not a structure: MnA tries the key as a biome next (RitualEffectLocate, bytecode offset 107 in MnA 3.1.11).
         Biome biome = level.registryAccess().registryOrThrow(Registries.BIOME).get(key);
         if (biome == null) {
             MNapBase.LOGGER.info("ritual route: MnA ({} is neither a structure nor a biome)", key);

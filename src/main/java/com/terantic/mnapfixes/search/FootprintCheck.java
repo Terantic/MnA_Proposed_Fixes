@@ -1,8 +1,8 @@
 package com.terantic.mnapfixes.search;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import com.terantic.mnapfixes.MNapBase;
@@ -27,12 +27,15 @@ import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-
-// "New Generation Only" - A structure is new while no chunk under it has reached 'full'
+// "New Generation Only" - a structure is new while no chunk under it has reached full status.
+// A chunk reaches full status only when it's generated all the way, which happens when a player comes near (or
+// something else loads it for real); locating a structure, and generating its neighbours, leave only partial
+// chunks.  So no full chunk under it means nobody has been there.  MnA's own "New Generation Only" passes
+// skipKnown = true to vanilla's locate, which instead skips structures that an earlier search claimed.
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public final class FootprintCheck {
 
-    // Vanilla only places pieces in chunks within 8 of the start chunk (the STRUCTURE_REFERENCES range)
+    // Vanilla only places pieces in chunks within 8 of the start chunk (the STRUCTURE_REFERENCES range).
     static final int REFERENCE_RANGE = 8;
 
     // How the disk spells "full": ChunkSerializer saves the status' registry key as text.
@@ -81,7 +84,7 @@ public final class FootprintCheck {
     }
 
     // Every chunk under the box's X/Z, both corners included, clipped to the start chunk +/- 8.
-    // Row by row: the first entry is the clipped low corner and the last is the high clipped one.
+    // Row by row: the first entry is the clipped low corner and the last is the clipped high corner.
     static List<ChunkPos> footprint(BoundingBox box, ChunkPos startChunk) {
         int minX = Math.max(SectionPos.blockToSectionCoord(box.minX()), startChunk.x - REFERENCE_RANGE);
         int maxX = Math.min(SectionPos.blockToSectionCoord(box.maxX()), startChunk.x + REFERENCE_RANGE);
@@ -95,7 +98,7 @@ public final class FootprintCheck {
         }
         return chunks;
     }
-    
+
     // Which source shows the chunk full: "now", "holder", or "disk", cheapest first; "scan failed" when the
     // disk read fails (counted as full).  Null when none does.  Loads nothing.
     static String fullIn(ServerLevel level, ChunkPos chunk) {
@@ -124,12 +127,12 @@ public final class FootprintCheck {
         return null;
     }
 
-    // The set holds ServerLevel objects, and single-player reuses this class in the next world.
+    // The set holds ServerLevel objects, and single-player reuses this static set in the next world.
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         if (!notNew.isEmpty()) {
             MNapBase.LOGGER.info("FootprintCheck: cleared {} not-new verdict(s)", notNew.size());
             notNew.clear();
         }
-    }  
+    }
 }

@@ -1,16 +1,16 @@
 package com.terantic.mnapfixes.search;
 
-import java.util.stream.Collectors;
-import java.util.Objects;
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 import com.terantic.mnapfixes.MNapBase;
+import com.terantic.mnapfixes.api.CompassTarget;
 import com.terantic.mnapfixes.mixin.ScatteredFeaturePieceAccessor;
 import com.terantic.mnapfixes.mixin.ShipwreckPieceAccessor;
-import com.terantic.mnapfixes.mixin.TemplateStructurePieceAccessor;
 import com.terantic.mnapfixes.mixin.StructurePlacementAccessor;
-import com.terantic.mnapfixes.api.CompassTarget;
+import com.terantic.mnapfixes.mixin.TemplateStructurePieceAccessor;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -19,19 +19,21 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
-import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.ScatteredFeaturePiece;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
-import net.minecraft.world.level.levelgen.structure.ScatteredFeaturePiece;
 import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
+import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import net.minecraft.world.level.levelgen.structure.structures.ShipwreckPieces;
 
 // Reads the structure start behind a found result: where is the structure--not the chunk corner per MnA.
+// MnA's locate point is the start chunk's corner at Y 0 (plus the placement's offset).  This reads the start
+// found there and works out the structure's real center and Y, as a CompassTarget.
 public class StructureTargets {
 
     // Reads the start in this chunk, logs it, and returns its target (null: no start, or the read failed).
@@ -68,7 +70,6 @@ public class StructureTargets {
                 MNapBase.LOGGER.info("target probe: saved placement [{}]", saved);
             }
             return target(level, found, real);
-
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("target probe: failed for chunk {}", chunk, e);
             return null;
@@ -96,8 +97,9 @@ public class StructureTargets {
         }
     }
 
-    // The start behind a point from MnA's own locate (vanilla stronghold, Layer 1): the first start chunk that
-    // holds one. Its own try: this runs inside MnA's locate, and an exception here would break the compass or ritual.
+    // The start behind a point from MnA's own locate, whoever answered it (a ritual's hand-off, the engine, or
+    // vanilla, as for strongholds): the first start chunk that holds one.  Its own try: this runs inside MnA's
+    // locate, and an exception here would break the compass or ritual.
     public static CompassTarget probeLocated(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
         try {
             for (ChunkPos chunk : startChunks(level, structure, locatePos)) {
@@ -115,7 +117,8 @@ public class StructureTargets {
     // The chunks that can hold the start behind a locate point. A locate point is the start chunk's corner at Y=0
     // plus the placement's locate_offset (StructurePlacement.getLocatePos), so taking the offset off again gives
     // the chunk exactly. Only chunks the placement really uses count (isStructureChunk, vanilla's own test before
-    // it builds a start), so a made-up point, like the pack's world-border stronghold, reads nothing.
+    // it builds a start), so a made-up point, such as a stand-in result at the world border, reads
+    // nothing.
     public static List<ChunkPos> startChunks(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
         ChunkGeneratorStructureState state = level.getChunkSource().getGeneratorState();
         List<ChunkPos> chunks = new ArrayList<>();
@@ -129,16 +132,17 @@ public class StructureTargets {
         return chunks;
     }
 
-    // The structure's *real* extent. Jigsaw and template pieces get their box rebuilt the way loading the chunk
-    // does (a jigsaw piece's assembly room and an igloo's placement move exist in memory only); every other piece's
-    // box is used as it is.
+    // The structure's *real* X/Z extent (for some types its Y is still vanilla's placeholder; PlacementEstimate
+    // works out the Y).  Jigsaw and template pieces get their box rebuilt from their template, the way loading the
+    // chunk does: while a structure is assembled, a jigsaw piece's box is grown upward to reserve room for its
+    // children, and placing an igloo moves its box, and neither survives a reload.  Every other piece's box is
+    // used as it is.
     public static BoundingBox realBox(ServerLevel level, StructureStart start) {
-        return BoundingBox.encapsulatingBoxes(start.getPieces().stream()
-                .map(piece -> pieceBox(level, piece))
-                .toList())
+        return BoundingBox.encapsulatingBoxes(start.getPieces().stream().map(piece -> pieceBox(level, piece)).toList())
             .orElseThrow();
     }
 
+    // One piece's real box: jigsaw and template pieces rebuilt from their template, any other piece as saved.
     public static BoundingBox pieceBox(ServerLevel level, StructurePiece piece) {
         if (piece instanceof PoolElementStructurePiece jigsaw) {
             return jigsaw.getElement().getBoundingBox(level.getStructureManager(),
@@ -152,8 +156,9 @@ public class StructureTargets {
         return piece.getBoundingBox();
     }
 
-    // What a piece remembers about its placement: a scattered piece's height (-1 = not placed yet),
-    // a template piece's template and position (Y 90 = vanilla's placeholder). Null for every other piece.
+    // What a piece remembers about its placement, for the log: a scattered piece's height (-1 = not placed yet),
+    // a template piece's template and position (Y 90 is vanilla's placeholder for some types), and whether a
+    // shipwreck is beached.  Null for every other piece.
     private static String savedPlacement(StructurePiece piece) {
         if (piece instanceof ScatteredFeaturePiece) {
             return "HPos " + ((ScatteredFeaturePieceAccessor) piece).mnapfixes$getHeightPosition();
@@ -169,6 +174,4 @@ public class StructureTargets {
         }
         return null;
     }
-
-    
 }

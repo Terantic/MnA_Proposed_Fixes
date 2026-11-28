@@ -21,7 +21,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class SearchScheduler {
 
-    // asks: a ritual's search, which may step only in a tick where its ritual asked.
+    // asks: true for a ritual's search, which may step only in a tick where its ritual asked.
     private record Entry(PacedSearch job, LongSupplier budgetNanos, int maxSteps, boolean asks, Runnable onDone) {}
 
     // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
@@ -34,22 +34,25 @@ public class SearchScheduler {
     // The ritual searches that asked for a step this tick.  Jobs compare by identity.
     private static final Set<PacedSearch> asked = new HashSet<>();
 
+    // No step limit--used for biome searches and the bench.
     public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, Consumer<J> onDone) {
         start(job, budgetNanos, Integer.MAX_VALUE, onDone);
     }
 
     // After maxSteps steps, a job that is still running gives up (GAVE_UP) and finishes like any other.
-    public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, int maxSteps, Consumer<J> onDone) {
+    public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, int maxSteps,
+            Consumer<J> onDone) {
         running.add(new Entry(job, budgetNanos, maxSteps, false, () -> onDone.accept(job)));
     }
 
+    // Takes a search out of the line.  No callback.  Compass uses this on a logout--or when a new search starts.
     public static void cancel(PacedSearch job) {
         running.removeIf(entry -> entry.job() == job);
     }
 
-    // RT1: a ritual's search, stepped here like any other, but only in ticks where its ritual calls this; call it
-    // once in each tick the ritual is held.  The first call puts the search at the back of the line; a tick without
-    // a call takes it out of the line (RT5).  onDone runs once, when the search ends.
+    // A ritual's search, stepped here like any other, but only in ticks where its ritual calls this; call it
+    // once in each tick the ritual is held.  The first call puts the search at the back of the line; a tick
+    // without a call takes it out of the line.  onDone runs once, when the search ends.
     public static void ask(PacedSearch job, int maxSteps, Runnable onDone) {
         asked.add(job);
         for (Entry entry : running) {
@@ -60,12 +63,13 @@ public class SearchScheduler {
         running.add(new Entry(job, MnapConfig::tickBudgetNanos, maxSteps, true, onDone));
     }
 
+    // At each tick's end, drop ritual searches whose ritual didn't ask, then the front of the line takes its turns.
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
-        // RT5: a ritual's search whose ritual didn't ask this tick leaves the line, without a step.
+        // A ritual's search whose ritual didn't ask this tick leaves the line, without a step.
         running.removeIf(entry -> entry.asks() && !asked.contains(entry.job()));
         asked.clear();
         // Read every tick, so an edited config applies at once.
@@ -81,7 +85,8 @@ public class SearchScheduler {
         List<Entry> finished = new ArrayList<>();
         for (Entry entry : stepping) {
             PacedSearch job = entry.job();
-            if (job.step(entry.budgetNanos().getAsLong()) == SearchJob.Status.RUNNING && job.steps() >= entry.maxSteps()) {
+            if (job.step(entry.budgetNanos().getAsLong()) == SearchJob.Status.RUNNING
+                    && job.steps() >= entry.maxSteps()) {
                 job.giveUp();
             }
             if (job.status() == SearchJob.Status.RUNNING) {
@@ -100,8 +105,8 @@ public class SearchScheduler {
         }
     }
 
-    // Log when searches start taking turns, when their number or the turns per tick change, and when it
-    // ends.  perTick is 0 while every search can step.
+    // Log when searches start taking turns, when their number or the turns per tick change, and when the
+    // rotation ends.  perTick is 0 while every search can step.
     private static void logRotation(int perTick) {
         int searches = perTick == 0 ? 0 : running.size();
         if (searches == loggedSearches && perTick == loggedTurns) {
@@ -117,7 +122,7 @@ public class SearchScheduler {
     }
 
     // Jobs hold their ServerLevel.  In single-player the next world reuses this static list, so empty it here.
-    @SubscribeEvent 
+    @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         if (!running.isEmpty()) {
             MNapBase.LOGGER.info("SearchScheduler: dropping {} unfinished search(es)", running.size());
@@ -127,5 +132,4 @@ public class SearchScheduler {
         loggedSearches = 0;
         loggedTurns = 0;
     }
-    
 }

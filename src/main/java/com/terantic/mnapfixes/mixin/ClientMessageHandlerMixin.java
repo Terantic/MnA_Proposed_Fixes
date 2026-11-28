@@ -14,12 +14,13 @@ import com.terantic.mnapfixes.MNapBase;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.Level;
+
 import net.minecraftforge.fml.LogicalSide;
 import net.minecraftforge.network.NetworkEvent;
 
 // MnA looks up the client world on the network thread.  Before the login packet has built it, Forge's lookup throws
-// and the connection drops.  In that case, handle the message on the main thread once the world actually exists.
-
+// and the connection drops.  In that case, queue the message for the main thread, which normally runs it after the
+// login packet has built the world; if there is still no world by then, the message is dropped with a warning.
 @Mixin(value = ClientMessageHandler.class, remap = false)
 public abstract class ClientMessageHandlerMixin {
 
@@ -43,5 +44,5 @@ public abstract class ClientMessageHandlerMixin {
             message.Handle(level, ManaAndArtifice.instance.proxy.getClientPlayer());
         });
         ci.cancel();
-    }   
+    }
 }

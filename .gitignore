@@ -29,3 +29,5 @@ libs/
 ref/
 mcmodsrepo/
 run-server/
+logs/
+tools/
