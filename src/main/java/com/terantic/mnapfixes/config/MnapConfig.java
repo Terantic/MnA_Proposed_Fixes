@@ -18,7 +18,9 @@ public final class MnapConfig {
     private static final ForgeConfigSpec.IntValue STRUCTURE_GIVE_UP_STEPS;
     private static final ForgeConfigSpec.IntValue UNPACED_CAP_MS;
     private static final ForgeConfigSpec.BooleanValue BIOME_NEW_MODE;
-    private static final ForgeConfigSpec.IntValue BIOME_NEW_RADIUS;    
+    private static final ForgeConfigSpec.IntValue BIOME_NEW_RADIUS;
+    private static final ForgeConfigSpec.BooleanValue DEBUG_COMMANDS;
+    private static final ForgeConfigSpec.IntValue SEARCHES_PER_TICK;        
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -31,7 +33,7 @@ public final class MnapConfig {
 
         STRUCTURE_GIVE_UP_STEPS = builder
             .comment("Steps a compass or Ritual of Locating structure search may take before it gives up.",
-                     "A search takes one step per server tick while it runs: 2400 is 2 minutes at 20 TPS.",
+                     "A search takes at most one step per server tick, so 2400 is at least 2 minutes at 20 TPS (see searchesPerTick).",
                      "Total work is about tickBudgetMs x this (24 s at the defaults), so a lower budget gives up sooner.",
                      "Read when a search starts, and when a ritual resumes after a restart.",
                      "Biome searches have no step limit; the edge of their spiral ends them.")
@@ -44,6 +46,12 @@ public final class MnapConfig {
                      "Searches the engine refuses (vanilla's stronghold, for one) run vanilla's own search, without this cap.",
                      "Keep it well under max-tick-time in server.properties (60000 by default).")
             .defineInRange("unpacedCapMs", 5000, 100, 30000);
+
+        SEARCHES_PER_TICK = builder
+            .comment("How many paced searches may take a step each server tick; the others wait their turn, first come,",
+                     "first served.  Each step does up to tickBudgetMs of work, so this times tickBudgetMs bounds the paced",
+                     "work per tick.  Results don't change, only how long players wait.  0: no limit.  Read every tick.")
+            .defineInRange("searchesPerTick", 2, 0, 64);
 
         builder.pop();
 
@@ -60,6 +68,17 @@ public final class MnapConfig {
             .comment("How far, in chunks, the \"New Generation Only\" check looks from a match for a generated chunk of its",
                      "biome patch.  Smaller finds results nearer explored land, and checks faster.  Read when a search starts.")
             .defineInRange("radiusChunks", 16, 1, 16);
+
+        builder.pop();
+
+        builder.push("debug");
+        DEBUG_COMMANDS = builder
+            .comment("The /mnapfixes developer commands (benchmarks, parity checks, probes), for operators (level 2).",
+                     "Off by default: several run unpaced and can freeze the server (biomenew for up to a minute), and some",
+                     "change the world (skipknown claims structures; adjusterrace adds spell adjusters that stay until a",
+                     "restart).  Checked at each use; a player's command list (tab completion) follows a change when they",
+                     "next join or respawn.")
+            .define("commands", false);
 
         builder.pop();
 
@@ -88,6 +107,11 @@ public final class MnapConfig {
         return value(UNPACED_CAP_MS) * 1_000_000L;
     }
 
+    // How many paced searches may step each server tick (0: no limit).  Read every tick.
+    public static int searchesPerTick() {
+        return value(SEARCHES_PER_TICK);
+    }
+
     // Biome "New Generation Only" on or off.  Read at each toggle, search start, delivery and tooltip.
     // In a tooltip on a dedicated server's client, this is the copy the server sent at login.
     public static boolean biomeNewModeEnabled() {
@@ -97,6 +121,11 @@ public final class MnapConfig {
     // How far the new-only check looks from a match, in chunks.  Read once, when the search starts.
     public static int biomeNewRadiusChunks() {
         return value(BIOME_NEW_RADIUS);
+    }
+
+    // The /mnapfixes developer commands on or off (CF6).  Checked at each use, and whenever a command list is sent.
+    public static boolean debugCommandsEnabled() {
+        return value(DEBUG_COMMANDS);
     }
 
     public static void onLoad(ModConfigEvent.Loading event) {
@@ -110,8 +139,10 @@ public final class MnapConfig {
     private static void log(String what, ModConfigEvent event) {
         if (event.getConfig().getSpec() == SPEC) {
             MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, structureGiveUpSteps={}, unpacedCapMs={}, "
-                + "biomeNewMode={}, radiusChunks={}", what, event.getConfig().getFileName(), TICK_BUDGET_MS.get(),
-                STRUCTURE_GIVE_UP_STEPS.get(), UNPACED_CAP_MS.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get());
+                + "searchesPerTick={}, biomeNewMode={}, radiusChunks={}, debugCommands={}", what,
+                event.getConfig().getFileName(), TICK_BUDGET_MS.get(), STRUCTURE_GIVE_UP_STEPS.get(),
+                UNPACED_CAP_MS.get(), SEARCHES_PER_TICK.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get(),
+                DEBUG_COMMANDS.get());
         }
     }
 }

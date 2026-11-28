@@ -169,7 +169,8 @@ public class BenchCommand {
                         .executes(BenchCommand::locate));
 
         event.getDispatcher().register(Commands.literal("mnapfixes")
-                .requires(src -> src.hasPermission(2))
+                // Op level 2, and only while the server config's debug.commands is on (CF6).
+                .requires(src -> src.hasPermission(2) && MnapConfig.debugCommandsEnabled())
                 .then(bench)
                 .then(parity)
                 .then(ringtest)

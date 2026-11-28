@@ -103,8 +103,9 @@ public final class CompassSearches {
                 skipKnown ? SearchJob.Mode.NEW_ONLY : SearchJob.Mode.NORMAL);
         UUID playerId = player.getUUID();
         UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Structure, skipKnown);
+        int startTick = level.getServer().getTickCount();
         SearchScheduler.start(job, MnapConfig::tickBudgetNanos, MnapConfig.structureGiveUpSteps(),
-            done -> deliver(done, playerId, jobId, key));
+            done -> deliver(done, playerId, jobId, key, startTick));
         return true;
     }
     
@@ -126,8 +127,10 @@ public final class CompassSearches {
             player.blockPosition(), 6400, 8, 64, newOnly);
         UUID playerId = player.getUUID();
         UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Biome, newOnly);
+        int startTick = level.getServer().getTickCount();
         // No tick limit (B2, and D2 for new mode): the end of the spiral is the limit.
-        SearchScheduler.start(job, MnapConfig::tickBudgetNanos, done -> deliverBiome(done, playerId, jobId, key));
+        SearchScheduler.start(job, MnapConfig::tickBudgetNanos,
+            done -> deliverBiome(done, playerId, jobId, key, startTick));
         return true;
     }
 
@@ -144,7 +147,7 @@ public final class CompassSearches {
         Running previous = running.get(player.getUUID());
         if (previous != null && hasJob(stack, previous.jobId()) && previous.key().equals(key)
                 && previous.type() == type && previous.skipKnown() == skipKnown) {
-            MNapBase.LOGGER.info("compass search: same search already running ({} ticks so far), click ignored",
+            MNapBase.LOGGER.info("compass search: same search already running ({} steps so far), click ignored",
                 previous.job().steps());
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.searching"));
             return true;
@@ -168,13 +171,14 @@ public final class CompassSearches {
     }        
 
     // Runs once, on the server thread when the schedulre finishes the job.
-    private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
+    private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key, int startTick) {
         CompassTarget target = job.status() == SearchJob.Status.FOUND
             ? StructureTargets.probe(job.level(), job.structure(), job.resultChunk())
             : null;
 
-        MNapBase.LOGGER.info("compass result: {} after {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}, mode={}, {} skipped ({} us of footprint checks)",
-            job.status(), job.steps(), job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
+        MNapBase.LOGGER.info("compass result: {} after {} steps over {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}, mode={}, {} skipped ({} us of footprint checks)",
+            job.status(), job.steps(), job.level().getServer().getTickCount() - startTick,
+            job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
             job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none",
             job.presence(), job.mode(), job.skips().size(), job.footprintNanos() / 1_000);
@@ -186,10 +190,10 @@ public final class CompassSearches {
     }
 
     // The same for a biome job.
-    private static void deliverBiome(BiomeSearchJob job, UUID playerId, UUID jobId, ResourceLocation key) {
-        MNapBase.LOGGER.info("compass result: biome {} after {} ticks, {} ms of work, {} columns, longest step {} ms, result={}, {}",
-            job.status(), job.steps(), job.workNanos() / 1_000_000, job.columns(),
-            job.longestStepNanos() / 1_000_000,
+    private static void deliverBiome(BiomeSearchJob job, UUID playerId, UUID jobId, ResourceLocation key, int startTick) {
+        MNapBase.LOGGER.info("compass result: biome {} after {} steps over {} ticks, {} ms of work, {} columns, longest step {} ms, result={}, {}",
+            job.status(), job.steps(), job.level().getServer().getTickCount() - startTick,
+            job.workNanos() / 1_000_000, job.columns(), job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none", job.checkSummary());
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome, job.newOnly(),
             job.status() == SearchJob.Status.FOUND ? CompassTarget.biome(job.result()) : null);
@@ -245,7 +249,7 @@ public final class CompassSearches {
         if (stack != null) {
             stack.getTag().remove(JOB_TAG);
         }
-        MNapBase.LOGGER.info("compass search: cancelled the search for {} after {} ticks",
+        MNapBase.LOGGER.info("compass search: cancelled the search for {} after {} steps",
             search.key(), search.job().steps());
     }
 

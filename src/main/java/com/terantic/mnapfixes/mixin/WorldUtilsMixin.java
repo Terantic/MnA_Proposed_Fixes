@@ -87,7 +87,7 @@ public abstract class WorldUtilsMixin {
             // A Ritual of Locating that already searched (paced) hands its answer over: no second search.
             SearchJob handedOff = LocateHandoff.take(level, origin, structures);
             if (handedOff != null) {
-                MNapBase.LOGGER.info("locate route: ritual hand-off, {} after {} ticks held, result={}, presence={}",
+                MNapBase.LOGGER.info("locate route: ritual hand-off, {} after {} steps, result={}, presence={}",
                     handedOff.status(), handedOff.steps(),
                     handedOff.status() == SearchJob.Status.FOUND ? handedOff.result() : "none",
                     handedOff.presence());
@@ -150,7 +150,7 @@ public abstract class WorldUtilsMixin {
         // A Ritual of Locating that already searched bhis biome (paced) hands its answer over; no second search.
         BiomeSearchJob handedOff = LocateHandoff.takeBiome(level, origin, key);
         if (handedOff != null) {
-            MNapBase.LOGGER.info("locate route: ritual hand-off (biome), {} after {} ticks held, result={}",
+            MNapBase.LOGGER.info("locate route: ritual hand-off (biome), {} after {} steps, result={}",
                 handedOff.status(), handedOff.steps(),
                 handedOff.status() == SearchJob.Status.FOUND ? handedOff.result() : "none");
             return handedOff.status() == SearchJob.Status.FOUND
