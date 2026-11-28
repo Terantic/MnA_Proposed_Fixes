@@ -6,6 +6,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import com.terantic.mnapfixes.MNapBase;
+import com.terantic.mnapfixes.config.MnapConfig;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -77,7 +78,8 @@ public class BiomeSearchJob implements PacedSearch {
         this.maxRing = Math.floorDiv(radius, horizontalStep);
         this.spiral = BlockPos.spiralAround(BlockPos.ZERO, maxRing,
                 Direction.EAST, Direction.SOUTH).iterator();
-        this.check = newOnly ? new BiomePatchCheck(level, source, sampler, targets) : null;
+        this.check = newOnly
+            ? new BiomePatchCheck(level, source, sampler, targets, MnapConfig.biomeNewRadiusChunks()) : null;
         if (targets.isEmpty()) {
             // Vanilla returns null here without searching: You're not going to find Plains in The End.
             status = SearchJob.Status.NOT_FOUND;

@@ -16,12 +16,12 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 
 // Biome "New Generation Only": a matching column is new while no full chunk of its patch lies within
-// RADIUS chunks.  One object per search; it remembers only what can't change during the search.
-// Server thread only.
+// radius chunks (the server config's biomeNewMode.radiusChunks, fixed for the search).  One object per
+// search; it remembers only what can't change during the search.
 final class BiomePatchCheck {
 
-    // how far the fill reaches from the column's chunk, in chunks (a 33 x 33 box).
-    static final int RADIUS = 16;
+    // How far the fill reaches from the column's chunk, in chunks (16: a 33 x 33 box).
+    private final int radius;
 
     // The four neighbours of a chunk: east, west, south, north.
     private static final int[] STEP_X = { 1, -1, 0, 0 };
@@ -51,11 +51,13 @@ final class BiomePatchCheck {
     private long nanos;
 
     // The search's own level, biome source, sampler and target set, so the patch is the same biome it matched.
-    BiomePatchCheck(ServerLevel level, BiomeSource source, Climate.Sampler sampler, Set<Holder<Biome>> targets) {
+    BiomePatchCheck(ServerLevel level, BiomeSource source, Climate.Sampler sampler, Set<Holder<Biome>> targets,
+            int radius) {
         this.level = level;
         this.source = source;
         this.sampler = sampler;
         this.targets = targets;
+        this.radius = radius;
     }
 
     // Is the column at this matched position new?
@@ -97,7 +99,7 @@ final class BiomePatchCheck {
             }
             for (int i = 0; i < 4; i++) {
                 ChunkPos next = new ChunkPos(chunk.x + STEP_X[i], chunk.z + STEP_Z[i]);
-                if (next.getChessboardDistance(start) <= RADIUS && seen.add(next)) {
+                if (next.getChessboardDistance(start) <= radius && seen.add(next)) {
                     queue.add(next);
                 }
             }
@@ -140,8 +142,8 @@ final class BiomePatchCheck {
 
     // For the logs.
     String summary() {
-        return checks + " checks, " + rejections + " not new (" + remembered + " remembered), "
-            + nanos / 1_000 + " us; remembers " + rejected.size() + " rejections, " + inPatch.size()
-            + " chunk samples, " + full.size() + " full chunks";
+        return "radius " + radius + ", " + checks + " checks, " + rejections + " not new (" + remembered
+            + " remembered), " + nanos / 1_000 + " us; remembers " + rejected.size() + " rejections, "
+            + inPatch.size() + " chunk samples, " + full.size() + " full chunks";
     }
 }

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 import com.terantic.mnapfixes.MNapBase;
 
@@ -16,17 +17,17 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class SearchScheduler {
 
-    private record Entry(PacedSearch job, long budgetNanos, int maxSteps, Runnable onDone) {}
+    private record Entry(PacedSearch job, LongSupplier budgetNanos, int maxSteps, Runnable onDone) {}
 
     // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
     private static final List<Entry> running = new ArrayList<>();
 
-    public static <J extends PacedSearch> void start(J job, long budgetNanos, Consumer<J> onDone) {
+    public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, Consumer<J> onDone) {
         start(job, budgetNanos, Integer.MAX_VALUE, onDone);
     }
 
     // After maxSteps steps, a job that is still running gives up (GAVE_UP) and finishes like any other.
-    public static <J extends PacedSearch> void start(J job, long budgetNanos, int maxSteps, Consumer<J> onDone) {
+    public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, int maxSteps, Consumer<J> onDone) {
         running.add(new Entry(job, budgetNanos, maxSteps, () -> onDone.accept(job)));
     }
 
@@ -44,7 +45,7 @@ public class SearchScheduler {
         while (iterator.hasNext()) {
             Entry entry = iterator.next();
             PacedSearch job = entry.job();
-            if (job.step(entry.budgetNanos()) == SearchJob.Status.RUNNING && job.steps() >= entry.maxSteps()) {
+            if (job.step(entry.budgetNanos().getAsLong()) == SearchJob.Status.RUNNING && job.steps() >= entry.maxSteps()) {
                 job.giveUp();
             }
             if (job.status() != SearchJob.Status.RUNNING) {

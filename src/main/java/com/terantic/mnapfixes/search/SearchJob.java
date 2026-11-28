@@ -21,11 +21,6 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
 
 public class SearchJob implements PacedSearch {
 
-    // Hard coded: longest possible search a single thread may hold.  Temp value
-    public static final long SYNC_CAP_NANOS = 5_000_000_000L;
-    public static final long TICK_BUDGET_NANOS = 10_000_000L;
-    public static final int HOLD_LIMIT_TICKS = 2_400;
-
     public enum Status {RUNNING, FOUND, NOT_FOUND, FAILED, GAVE_UP }
 
     // NORMAL: the nearest structure, generated or not (vanilla's skipKnown = false). SKIP_KNOWN: vanilla's

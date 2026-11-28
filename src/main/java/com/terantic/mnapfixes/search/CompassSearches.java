@@ -7,6 +7,7 @@ import java.util.UUID;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTargetDeliveredEvent;
+import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.api.CompassTarget;
 
 import net.minecraft.core.BlockPos;
@@ -35,10 +36,6 @@ import net.minecraftforge.fml.common.Mod;
 public final class CompassSearches {
 
     private static final String JOB_TAG = "mnapfixes_job";
-
-    // Biome "New Generation Only" for the whole server (the toggle and the search).  A constant until
-    // Phase 10's config.
-    public static final boolean BIOME_NEW_MODE = true;
 
     // What one player's running search is for.
     private record Running(PacedSearch job, UUID jobId, ResourceLocation key,
@@ -106,7 +103,7 @@ public final class CompassSearches {
                 skipKnown ? SearchJob.Mode.NEW_ONLY : SearchJob.Mode.NORMAL);
         UUID playerId = player.getUUID();
         UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Structure, skipKnown);
-        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, SearchJob.HOLD_LIMIT_TICKS, 
+        SearchScheduler.start(job, MnapConfig::tickBudgetNanos, MnapConfig.structureGiveUpSteps(),
             done -> deliver(done, playerId, jobId, key));
         return true;
     }
@@ -130,7 +127,7 @@ public final class CompassSearches {
         UUID playerId = player.getUUID();
         UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Biome, newOnly);
         // No tick limit (B2, and D2 for new mode): the end of the spiral is the limit.
-        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, done -> deliverBiome(done, playerId, jobId, key));
+        SearchScheduler.start(job, MnapConfig::tickBudgetNanos, done -> deliverBiome(done, playerId, jobId, key));
         return true;
     }
 
@@ -138,7 +135,7 @@ public final class CompassSearches {
     // while the feature is on.
     private static boolean isNewOnly(ItemStack stack, ThaumaturgicCompass.TrackType type) {
         return ThaumaturgicCompass.getTrackMode(stack)
-            && (type != ThaumaturgicCompass.TrackType.Biome || BIOME_NEW_MODE);
+            && (type != ThaumaturgicCompass.TrackType.Biome || MnapConfig.biomeNewModeEnabled());
     }
 
     // The same compass asking for the same search again is ignored, with MnA's "Re-searching...".

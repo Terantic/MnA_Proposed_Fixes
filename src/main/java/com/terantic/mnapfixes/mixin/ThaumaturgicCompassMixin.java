@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.search.CompassSearches;
 import com.terantic.mnapfixes.api.CompassTarget;
+import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.search.TargetHandoff;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -94,7 +95,7 @@ public abstract class ThaumaturgicCompassMixin {
     @Inject(method = "use", at = @At("HEAD"), remap = true)
     private void mnapfixes$toggleBiomeMode(Level level, Player player, InteractionHand hand,
             CallbackInfoReturnable<InteractionResultHolder<ItemStack>> cir) {
-        if (!CompassSearches.BIOME_NEW_MODE || level.isClientSide() || player.isCrouching()) {
+        if (!MnapConfig.biomeNewModeEnabled() || level.isClientSide() || player.isCrouching()) {
             return;
         }
         ItemStack stack = player.getItemInHand(hand);
@@ -109,21 +110,26 @@ public abstract class ThaumaturgicCompassMixin {
             mode ? "New Generation Only" : "New Generation and Existing Chunks");
     }
 
-    // While the switch is on, a Biome compass's hint says what a plain use now does,
-    // in MnA's own Structure hint text.  MnA's tooltip ends with the hint (offsets 84-120); MagiChem's
-    // Traveller's Compass adds its lines first and calls this method last, so at RETURN the hint is the last
-    // line on both.  Only that exact line is replaced.
+    // A Biome compass's tooltip ends with MnA's mode line and hint (offsets 50-120).  MagiChem's Traveller's
+    // Compass adds its lines first and calls this method last, so they are the last two lines on both.
+    // Switch on: the hint says a plain use changes the mode, in MnA's own Structure hint text.
+    // Switch off: every search runs in normal mode, so a stored "New Generation Only" shows MnA's other mode line
+    // (the stored flag is kept).  Only those exact lines are replaced.
     @Inject(method = "appendHoverText", at = @At("RETURN"), remap = true)
-    private void mnapfixes$biomeModeHint(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag,
+    private void mnapfixes$biomeModeTooltip(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag,
             CallbackInfo ci) {
-        if (!CompassSearches.BIOME_NEW_MODE || tooltip.isEmpty()
-                || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
+        if (tooltip.isEmpty() || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
             return;
         }
         int last = tooltip.size() - 1;
         if (tooltip.get(last).getContents() instanceof TranslatableContents hint
                 && "item.mna.thaumaturgic_compass.mode_hint_biome".equals(hint.getKey())) {
-            tooltip.set(last, Component.translatable("item.mna.thaumaturgic_compass.mode_hint_structure"));
+            if (MnapConfig.biomeNewModeEnabled()) {
+                tooltip.set(last, Component.translatable("item.mna.thaumaturgic_compass.mode_hint_structure"));
+            } else if (last > 0 && tooltip.get(last - 1).getContents() instanceof TranslatableContents mode
+                    && "item.mna.thaumaturgic_compass.mode_new".equals(mode.getKey())) {
+                tooltip.set(last - 1, Component.translatable("item.mna.thaumaturgic_compass.mode_existing"));
+            }
         }
     }
 

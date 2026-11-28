@@ -20,6 +20,7 @@ import com.mna.spells.SpellCaster;
 import com.mna.api.items.ITieredItem;
 import com.mna.api.recipes.IMARecipe;
 import com.mna.items.artifice.ThaumaturgicCompass;
+import com.mna.rituals.effects.WorldUtils;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -37,8 +38,10 @@ import com.terantic.mnapfixes.mixin.SpellCasterAccessor;
 import com.terantic.mnapfixes.tier.TierRules;
 import com.terantic.mnapfixes.search.BiomeSearchJob;
 import com.terantic.mnapfixes.api.CompassTargets;
+import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.search.FootprintProbe;
 import com.terantic.mnapfixes.search.BiomePatchProbe;
+import com.terantic.mnapfixes.search.TargetHandoff;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -161,6 +164,10 @@ public class BenchCommand {
                         .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
                                 .executes(BenchCommand::biomeNewParity)));
 
+        LiteralArgumentBuilder<CommandSourceStack> locate = Commands.literal("locate")
+                .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
+                        .executes(BenchCommand::locate));
+
         event.getDispatcher().register(Commands.literal("mnapfixes")
                 .requires(src -> src.hasPermission(2))
                 .then(bench)
@@ -176,7 +183,8 @@ public class BenchCommand {
                 .then(target)
                 .then(newSearch)
                 .then(biomeNew)
-                .then(biomeNewParity));
+                .then(biomeNewParity)
+                .then(locate));
     }
 
     private static final int[] SAMPLE_YS = { 63, 128, 192, 256, 316 };
@@ -713,7 +721,7 @@ public class BenchCommand {
         long startNanos = System.nanoTime();
         int startTick = level.getServer().getTickCount();
         SearchJob job = new SearchJob(level, structure, placement, origin, rings, false);
-        SearchScheduler.start(job, budgetMs * 1_000_000L, done -> {
+        SearchScheduler.start(job, () -> budgetMs * 1_000_000L, done -> {
             int ticks = level.getServer().getTickCount() - startTick;
             long wallMs = (System.nanoTime() - startNanos) / 1_000_000;
             String found = done.status() == SearchJob.Status.FOUND ? " at " + done.result().toShortString() : "";
@@ -730,10 +738,28 @@ public class BenchCommand {
         return Command.SINGLE_SUCCESS;
     }
 
+    // MnA's own structure locate, called the way another mod would: unpaced, from where you stand, MnA's 100 rings.
+    // WorldUtilsMixin runs it on the engine, held to the server config's unpacedCapMs (Layer 1).
+    private static int locate(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
+        CommandSourceStack source = ctx.getSource();
+        BlockPos origin = BlockPos.containing(source.getPosition());
+        long start = System.nanoTime();
+        BlockPos found = WorldUtils.locateStructure(source.getLevel(), origin, structure.key().location(), false);
+        long ms = (System.nanoTime() - start) / 1_000_000;
+        // No compass takes the target worked out for this result; empty the slot so it can't linger.
+        TargetHandoff.clear();
+        String summary = "locate " + structure.key().location() + " from " + origin.toShortString() + ": "
+                + (found == null ? "none" : found.toShortString()) + " in " + ms + " ms";
+        MNapBase.LOGGER.info("bench: {}", summary);
+        source.sendSuccess(() -> Component.literal(summary), false);
+        return Command.SINGLE_SUCCESS;
+    }
+
     // newsearch prints at most this many skips in chat; the log gets all of them.
     private static final int NEWSEARCH_CHAT_SKIPS = 10;
 
-    // NEW_ONLY search, paced like the compass (10 ms per tick, 2,400-tick give-up). Prints the
+    // NEW_ONLY search, paced like the compass (the server config's budget and give-up). Prints the
     // result, each structure skipped as not new with the reason, and the probe's full read of the result.
     private static int newSearch(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
@@ -752,7 +778,7 @@ public class BenchCommand {
 
         int startTick = level.getServer().getTickCount();
         SearchJob job = new SearchJob(level, structure, placement, origin, rings, SearchJob.Mode.NEW_ONLY);
-        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, SearchJob.HOLD_LIMIT_TICKS, done -> {
+        SearchScheduler.start(job, MnapConfig::tickBudgetNanos, MnapConfig.structureGiveUpSteps(), done -> {
             int ticks = level.getServer().getTickCount() - startTick;
             List<String> skips = done.skips();
             String found = done.status() == SearchJob.Status.FOUND
@@ -858,7 +884,7 @@ public class BenchCommand {
         BiomeSearchJob job = new BiomeSearchJob(level, predicate, origin, radius, 8, 64);
         SearchJob.Status status;
         do {
-            status = job.step(SearchJob.TICK_BUDGET_NANOS);
+            status = job.step(MnapConfig.tickBudgetNanos());
         } while (status == SearchJob.Status.RUNNING);
         BlockPos engine = status == SearchJob.Status.FOUND ? job.result() : null;
 
@@ -926,7 +952,7 @@ public class BenchCommand {
         int startTick = level.getServer().getTickCount();
         BiomeSearchJob job = new BiomeSearchJob(level, predicate, origin, radius, 8, 64, true);
         // No tick limit, as the compass.
-        SearchScheduler.start(job, SearchJob.TICK_BUDGET_NANOS, done -> {
+        SearchScheduler.start(job, MnapConfig::tickBudgetNanos, done -> {
             int ticks = level.getServer().getTickCount() - startTick;
             BlockPos engine = done.status() == SearchJob.Status.FOUND ? done.result() : null;
             BiomePatchProbe.Walk walk = BiomePatchProbe.walk(level, predicate, origin, radius);

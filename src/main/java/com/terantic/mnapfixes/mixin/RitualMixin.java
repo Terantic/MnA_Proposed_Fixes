@@ -13,6 +13,7 @@ import com.mna.items.ItemInit;
 import com.mna.recipes.rituals.RitualRecipe;
 import com.mna.rituals.effects.RitualEffectLocate;
 import com.terantic.mnapfixes.MNapBase;
+import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.LocateHandoff;
 import com.terantic.mnapfixes.search.RitualProgress;
@@ -49,6 +50,10 @@ public abstract class RitualMixin {
     @Unique 
     private ResourceLocation mnapfixes$biome;
 
+    // The structure search's give-up limit, copied when the job is built, so a running search keeps it (CF3).
+    @Unique
+    private int mnapfixes$giveUpSteps;
+
     @Inject(method = "logic_processRitual", at = @At("HEAD"), cancellable = true)
     private void mnapfixes$onProcessRitual(CallbackInfo ci) {
         Ritual self = (Ritual) (Object) this;
@@ -79,9 +84,9 @@ public abstract class RitualMixin {
         if (mnapfixes$job != null) {
             PacedSearch job = mnapfixes$job;
             if (job.status() == SearchJob.Status.RUNNING) {
-                if (job.step(SearchJob.TICK_BUDGET_NANOS) == SearchJob.Status.RUNNING) {
-                    // Structure searches give up at the hold limit; biome searches run to the edge of their spiral (B2).
-                    if (job instanceof BiomeSearchJob || job.steps() < SearchJob.HOLD_LIMIT_TICKS) {
+                if (job.step(MnapConfig.tickBudgetNanos()) == SearchJob.Status.RUNNING) {
+                    // Structure searches give up at the hold limit; biome searches run to the edge of their spiral.
+                    if (job instanceof BiomeSearchJob || job.steps() < mnapfixes$giveUpSteps) {
                         if (job instanceof SearchJob structureJob) {
                             RitualProgress.save(self, structureJob);
                         } else if (job instanceof BiomeSearchJob biomeJob) {
@@ -141,6 +146,7 @@ public abstract class RitualMixin {
                 MNapBase.LOGGER.info("ritual search: resumed at {} candidates, {} ticks held",
                     job.candidates(), job.steps());
             }
+            mnapfixes$giveUpSteps = MnapConfig.structureGiveUpSteps();            
             mnapfixes$job = job;
             return;
         }

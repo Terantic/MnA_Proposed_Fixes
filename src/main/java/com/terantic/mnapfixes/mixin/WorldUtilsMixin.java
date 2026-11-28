@@ -19,6 +19,7 @@ import com.terantic.mnapfixes.search.BiomeSearchJob;
 import com.terantic.mnapfixes.search.StructureTargets;
 import com.terantic.mnapfixes.api.CompassTarget;
 import com.terantic.mnapfixes.search.TargetHandoff;
+import com.terantic.mnapfixes.config.MnapConfig;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -101,12 +102,12 @@ public abstract class WorldUtilsMixin {
                 radius);
 
             if (refusal == null) {
-                // Engine run goes here.  Guarded by the cap defined in SearchJob currently.
+                // Engine run goes here, held to the server config's unpaced cap (search.unpacedCapMs).
                 Holder<Structure> structure = structures.get(0);
                 SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
                     origin, radius, skipKnown ? SearchJob.Mode.NEW_ONLY : SearchJob.Mode.NORMAL);
                 long engineStart = System.nanoTime();
-                SearchJob.Status status = job.step(SearchJob.SYNC_CAP_NANOS);
+                SearchJob.Status status = job.step(MnapConfig.unpacedCapNanos());
                 long engineMs = (System.nanoTime() - engineStart) / 1_000_000;
 
                 MNapBase.LOGGER.info("engine: {} in {} ms, {} candidates, {} confirmations, result={}, presence={}, mode={}, {} skipped",
