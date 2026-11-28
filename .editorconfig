@@ -1,0 +1,23 @@
+# Editor settings for this repo (https://editorconfig.org).  Line endings are left to git (core.autocrlf).
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Bodies at +4, wrapped expressions and arguments at +4, wrapped signatures and conditions at +8.
+[*.java]
+indent_size = 4
+max_line_length = 120
+
+[*.{json,mcmeta}]
+indent_size = 2
+
+[*.{toml,gradle}]
+indent_size = 4
+
+# Markdown uses two trailing spaces as a line break.
+[*.md]
+trim_trailing_whitespace = false
