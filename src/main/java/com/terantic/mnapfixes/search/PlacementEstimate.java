@@ -57,13 +57,13 @@ public class PlacementEstimate {
     // structure is assembled and never changes at placement.  Matched by registry ID, since the addon can't
     // compile against them.
     private static final Set<ResourceLocation> MODDED_ASSEMBLY_TYPES = Set.of(
-        ResourceLocation.fromNamespaceAndPath("bettermineshafts", "mineshaft"),
-        ResourceLocation.fromNamespaceAndPath("betterdungeons", "spider_dungeon"));
+        ResourceLocation.tryBuild("bettermineshafts", "mineshaft"),
+        ResourceLocation.tryBuild("betterdungeons", "spider_dungeon"));
 
     // Pieces whose box is a reservation, not their shape: Better Mineshafts' entrance reserves its column up to
     // the world's top and builds only as far as the surface. Left out of the structure's box.
     private static final Set<ResourceLocation> RESERVATION_PIECES = Set.of(
-        ResourceLocation.fromNamespaceAndPath("bettermineshafts", "bmsverticalentrance"));
+        ResourceLocation.tryBuild("bettermineshafts", "bmsverticalentrance"));
 
     // One estimate's state: the level, the generator heights read so far, the rules used, and whether every box
     // is final.

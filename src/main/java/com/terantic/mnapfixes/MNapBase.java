@@ -6,6 +6,7 @@ import com.mojang.logging.LogUtils;
 import com.terantic.mnapfixes.config.MnapConfig;
 
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
@@ -18,12 +19,12 @@ public class MNapBase {
     public static final String MODID = "mnapfixes";
     public static final Logger LOGGER = LogUtils.getLogger();
 
-    public MNapBase(FMLJavaModLoadingContext context) {
-        IEventBus modEventBus = context.getModEventBus();
+    @SuppressWarnings("removal")
+    public MNapBase() {
+        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
 
-        // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
-        context.registerConfig(ModConfig.Type.SERVER, MnapConfig.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, MnapConfig.SPEC);
         modEventBus.addListener(MnapConfig::onLoad);
         modEventBus.addListener(MnapConfig::onReload);
     }

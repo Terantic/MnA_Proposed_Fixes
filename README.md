@@ -8,7 +8,7 @@ Not affiliated with or endorsed by the author of Mana and Artifice.
 
 ## Requirements
 
-- Minecraft 1.20.1 with Forge 47.4.5 or later.
+- Minecraft 1.20.1 with Forge or NeoForge, version 47.1.99 or later. Tested on Forge 47.4.28 and NeoForge 47.1.99.
 - Mana and Artifice **exactly 3.1.11**. The mixins target that version's code, so Forge refuses to load the addon with any other version.
 - Install it on the server and on every client. The search fixes run on the server; the tooltip, compass needle, construct task editor and rejoin fixes run on the client.
 
@@ -98,8 +98,8 @@ MnA tracks a found structure at its locate point: the corner of the structure's 
 
 - The record sits inside the compass's `LodestonePos` as `mnapfixes_target`. MnA's own X, Y and Z there are unchanged, so anything that reads them gets what it got before.
 - It is written for every way a compass gets a result: the paced search, MnA's own compass search, and the Ritual of Locating's new compass.
-- MnA's own compass needle now points at the true X and Z.
-- Other mods can read the record. MagiChem's Traveller's Compass is the first intended reader. See [For developers](#for-developers).
+- MnA's own compass needle now points at the true X and Z whenever the compass has a valid target. This changes only the client-side needle; `getTrackedPosition` is untouched.
+- Other mods can read the record. MagiChem's Traveller's Compass is the first intended reader. See [Reading the true target](#reading-the-true-target).
 
 ## Compass fixes
 
@@ -166,11 +166,86 @@ The settings also apply while the world runs, but Forge's file watcher can miss 
 
 ## For developers
 
-**Reading the true target.** Code that compiles against the addon calls `com.terantic.mnapfixes.api.CompassTargets.get(ItemStack)`, which returns an `Optional<CompassTarget>` (position, `YQuality`, `Source`). Code that doesn't can read the NBT directly. The layout and every value are documented in [docs/COMPASS_TARGET_NBT.md](docs/COMPASS_TARGET_NBT.md).
+### Reading the true target
 
-**Delivery event.** `CompassTargetDeliveredEvent` is posted on `MinecraftForge.EVENT_BUS`, on the server thread, right after a paced compass search writes its result.
+The record sits inside the compass's `LodestonePos`, next to MnA's own point:
 
-**Developer commands.** With `debug.commands = true`, operators get `/mnapfixes`:
+```
+LodestonePos: {
+  X: int, Y: int, Z: int,        // MnA's point, unchanged
+  mnapfixes_target: {
+    X: int,
+    Y: int,                      // absent when YQuality is "unknown"
+    Z: int,
+    YQuality: "exact" | "approximate" | "unknown",
+    Source: "structure_start" | "biome"
+  }
+}
+LodestoneDimension               // unchanged; the target is in this dimension
+```
+
+**X and Z.** For a structure, the centre of the box around all its pieces. For a biome, the point MnA's search matched, which is also MnA's own X and Z.
+
+**YQuality:**
+
+| Value | When | How far to trust Y |
+|---|---|---|
+| `exact` | The structure's pieces already have their final height. That covers jigsaw structures (villages and most modded ones); desert pyramids, jungle temples, swamp huts, shipwrecks, ocean ruins and buried treasure once their chunk has generated; and the types built at a fixed height: stronghold, fortress, mineshaft, monument, mansion, end city, ruined portal and nether fossil | Y is the centre of the real box. It can be underground: a stronghold's centre came out at Y −25 in testing |
+| `approximate` | A structure whose chunk hasn't generated yet (its height is estimated with vanilla's own placement rule on the world generator's terrain heights), every igloo, structure types the addon hasn't classified yet, and every biome | In tests a shipwreck and an ocean ruin came out exact to the block, and buried treasure 4 blocks too high. An igloo's box includes its basement, so its centre can be about 12 blocks below the entrance |
+| `unknown` | The height couldn't be worked out | There is no `Y` key; use X and Z only |
+
+**A biome's Y.** MnA's biome search samples the searcher's own height first, then steps of 64. So the Y is usually the height the player or the ritual searched from, not the surface.
+
+**Source.** `structure_start` is read from the structure start the world generator built; `biome` comes from a biome search.
+
+**Other values.** If `YQuality` or `Source` holds anything not listed here, treat the whole target as absent. Later versions may add values.
+
+**When it is there.**
+- It is written in the same server call as MnA's `ThaumaturgicCompass.setTrackedPosition`, right after it.
+- Every new result replaces `LodestonePos`, and any old target goes with it. When no target could be worked out, the new `LodestonePos` has none. So a target always belongs to the point next to it.
+- It is ordinary item NBT: it survives a save and reload, and it moves with `LodestonePos` when another mod copies that compound whole.
+
+**Reading it without depending on the addon:**
+
+```java
+CompoundTag tag = stack.getTag();
+if (tag != null && tag.contains("LodestonePos", Tag.TAG_COMPOUND)) {
+    CompoundTag lodestone = tag.getCompound("LodestonePos");
+    if (lodestone.contains("mnapfixes_target", Tag.TAG_COMPOUND)) {
+        CompoundTag target = lodestone.getCompound("mnapfixes_target");
+        String yQuality = target.getString("YQuality");   // "exact", "approximate" or "unknown"
+        int x = target.getInt("X");
+        int z = target.getInt("Z");
+        boolean hasY = target.contains("Y", Tag.TAG_INT);
+        // ...
+    }
+}
+```
+
+**Reading it with the addon on your compile classpath:** `com.terantic.mnapfixes.api.CompassTargets.get(stack)` returns an `Optional<CompassTarget>`. `CompassTarget` is a record `(BlockPos pos, YQuality yQuality, Source source)`; with `UNKNOWN`, the position's Y is 0. `get` returns empty for anything incomplete or unrecognised.
+
+**Using it for a needle or a distance.** To agree with MnA's needle while the addon is installed:
+- Point at the target's X and Z when the compass has a valid target, otherwise at MnA's point. The point counts only when `LodestoneDimension` is present and is the player's current dimension; otherwise the needle spins, as MnA's always has.
+- For a distance: 3D to a structure target with a Y (`exact` or `approximate`); horizontal to X and Z for a biome target or an `unknown` one; and with no target, horizontal to MnA's X and Z. MnA's own Y for a structure is always 0, so a 3D distance to it is off by the player's height near the target.
+
+### The delivery event
+
+`CompassTargetDeliveredEvent` is posted on `MinecraftForge.EVENT_BUS`, on the server thread, right after a paced compass search writes its result and target:
+
+```java
+com.terantic.mnapfixes.api.CompassTargetDeliveredEvent
+    getPlayer()  // ServerPlayer
+    getStack()   // the compass stack that got the result
+    getKey()     // the tracked structure or biome ID
+    getTarget()  // MnA's point, the same as LodestonePos X/Y/Z
+```
+
+- It is posted only for the addon's paced searches. Those results arrive after the compass's `use` has returned, so a mod that copies compass NBT at the end of `use` won't see them there. MnA's own search writes its result inside `use`, and the ritual's result is on a new compass.
+- To keep the addon an optional dependency, register the listener only when `ModList.get().isLoaded("mnapfixes")`, and reference the event class only from that listener class.
+
+### Developer commands
+
+With `debug.commands = true`, operators get `/mnapfixes`:
 - for structures: `bench`, `ringtest`, `search`, `searchpaced`, `parity`, `skipknown`, `newsearch` and `locate`;
 - for biomes: `biomeparity`, `biomenew` and `biomenewparity`;
 - for the true target: `target`;
@@ -178,9 +253,12 @@ The settings also apply while the world runs, but Forge's file watcher can miss 
 
 They measure the engine and compare it with vanilla. Some run unpaced and can freeze the server for a while, and some change the world (`skipknown` claims structures), so leave them off on a live server.
 
-**Building.** Java 17. `gradlew build` writes `build/libs/mnapfixes-<version>.jar`.
+### Building
 
-**Where things are.**
+Java 17. `gradlew build` writes `build/libs/mnapfixes-<version>.jar`.
+
+### Where things are
+
 - `mixin/`: every patch to MnA or vanilla, each with a comment saying what it changes and why.
 - `search/`: the search engine, the scheduler, and the "New Generation Only" tests.
 - `api/`: what other mods can use.
