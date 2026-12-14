@@ -24,7 +24,7 @@ public final class TierRules {
     private TierRules() {}
 
     // Does this come from 'mna:'?  True when the recipe's serializer (its JSON "type") is in the mna namespace:
-    // only those recipes set a tier, whoever ships the file.
+    // only those recipes set a tier.
     private static boolean isMnaType(Recipe<?> recipe) {
         ResourceLocation serializerId = ForgeRegistries.RECIPE_SERIALIZERS.getKey(recipe.getSerializer());
         return serializerId != null && serializerId.getNamespace().equals("mna");
@@ -37,11 +37,17 @@ public final class TierRules {
     }
 
     // This makes it so the lowest MnA tier wins.  0 when only other recipes make it.  TIER_NO_RECIPE if none.
+    // When the item's own mod ships recipes for it (the recipe ID's namespace matches the item's), only those
+    // count, so another mod's recipe for an MnA item can't change the tier MnA gives it.
     public static int resolve(Level level, ItemStack stack) {
         RegistryAccess access = level.registryAccess();
         Map<Enchantment, Integer> enchantments = EnchantmentHelper.getEnchantments(stack);
+        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        String itemMod = itemId == null ? "" : itemId.getNamespace();
         boolean anyRecipe = false;
+        boolean anyOwnRecipe = false;
         int lowest = Integer.MAX_VALUE;
+        int lowestOwn = Integer.MAX_VALUE;
 
         for (Recipe<?> recipe : level.getRecipeManager().getRecipes()) {
             ItemStack result = recipe.getResultItem(access);
@@ -51,16 +57,24 @@ public final class TierRules {
             if (enchantments.size() == 1 && !sameSingleEnchantment(enchantments, result)) {
                 continue;
             }
+            boolean own = recipe.getId().getNamespace().equals(itemMod);
             anyRecipe = true;
+            if (own) {
+                anyOwnRecipe = true;
+            }
             if (isMnaType(recipe) && recipe instanceof IMARecipe maRecipe) {
                 lowest = Math.min(lowest, maRecipe.getTier());
+                if (own) {
+                    lowestOwn = Math.min(lowestOwn, maRecipe.getTier());
+                }
             }
         }
 
         if (!anyRecipe) {
             return ITieredItem.TIER_NO_RECIPE;
         }
-        return lowest == Integer.MAX_VALUE ? 0 : lowest;
+        int chosen = anyOwnRecipe ? lowestOwn : lowest;
+        return chosen == Integer.MAX_VALUE ? 0 : chosen;
     }
 
     // The same caching as MnA's ITieredItem.getTier: enchanted stacks are worked out every time, everything
