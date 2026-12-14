@@ -20,6 +20,8 @@ import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureType;
 
+import terrablender.worldgen.IExtendedParameterList;
+
 // A cheap biome test that can reject a candidate chunk before vanilla's costly one.  Vanilla tests a structure's
 // biome at its start position, at surface height, and finding that height costs a terrain column (milliseconds).
 // This samples the same X/Z once at the top of the world instead, with no terrain (microseconds).  It's only used
@@ -105,8 +107,13 @@ public class BiomePrecheck {
         if (!(source instanceof MultiNoiseBiomeSource multiNoise)) {
             return "biome source " + source.getClass().getSimpleName() + " is not climate-based";
         }
-        List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries =
-            ((MultiNoiseBiomeSourceAccessor) multiNoise).mnapfixes$parameters().values();
+        Climate.ParameterList<Holder<Biome>> table = ((MultiNoiseBiomeSourceAccessor) multiNoise).mnapfixes$parameters();
+        // TerraBlender can split a dimension's biome table into regions, picked by X and Z.  This reads only the
+        // dimension's own table, so with other regions present the rule can't be checked and the check stays off.
+        if (table instanceof IExtendedParameterList<?> regions && regions.isInitialized() && regions.getTreeCount() > 1) {
+            return "biome table split into " + regions.getTreeCount() + " TerraBlender regions";
+        }
+        List<Pair<Climate.ParameterPoint, Holder<Biome>>> entries = table.values();
 
         Set<Climate.Parameter> structureDepths = new HashSet<>();
         for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : entries) {

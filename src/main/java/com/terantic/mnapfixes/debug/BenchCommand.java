@@ -14,8 +14,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
-import com.mna.api.items.ITieredItem;
-import com.mna.api.recipes.IMARecipe;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.mna.rituals.effects.WorldUtils;
 import com.mna.spells.SpellAdjuster;
@@ -41,7 +39,6 @@ import com.terantic.mnapfixes.search.RingIterator;
 import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.SearchScheduler;
 import com.terantic.mnapfixes.search.TargetHandoff;
-import com.terantic.mnapfixes.tier.TierRules;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -52,7 +49,6 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.QuartPos;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -62,10 +58,8 @@ import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.CompassItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
@@ -85,12 +79,11 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.registries.ForgeRegistries;
 
 // Developer commands under /mnapfixes (op level 2, and only while the server config's debug.commands is on).
 // They measure the search engine and check it against vanilla: bench, ringtest, search, searchpaced, parity,
 // skipknown, newsearch and locate for structures; biomeparity, biomenew and biomenewparity for biomes; target
-// for the true-target API; adjusters and adjusterrace for the spell-adjuster fix, tiers for the tier fix.
+// for the true-target API; adjusters and adjusterrace for the spell-adjuster fix.
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class BenchCommand {
 
@@ -143,9 +136,6 @@ public class BenchCommand {
                 .then(Commands.argument("calls", IntegerArgumentType.integer(1, 100000))
                     .executes(BenchCommand::adjusterRace)));
 
-        LiteralArgumentBuilder<CommandSourceStack> tiers = Commands.literal("tiers")
-            .executes(BenchCommand::tiers);
-
         LiteralArgumentBuilder<CommandSourceStack> biomeParity = Commands.literal("biomeparity")
             .then(Commands.argument("biome", ResourceLocationArgument.id())
                 .executes(ctx -> biomeParity(ctx, 6400))
@@ -185,7 +175,6 @@ public class BenchCommand {
             .then(skipKnown)
             .then(adjusters)
             .then(adjusterRace)
-            .then(tiers)
             .then(biomeParity)
             .then(target)
             .then(newSearch)
@@ -504,43 +493,6 @@ public class BenchCommand {
     private static int adjusters(CommandContext<CommandSourceStack> ctx) {
         int size = SpellCasterAccessor.mnapfixes$getAdjusters().size();
         String message = "adjusters: " + size + " registered";
-        MNapBase.LOGGER.info(message);
-        ctx.getSource().sendSuccess(() -> Component.literal(message), false);
-        return Command.SINGLE_SUCCESS;
-    }
-
-    // /mnapfixes tiers: the held MnA item's tier as MnA resolves it, as TierRules resolves it, and as cached,
-    // plus every recipe that makes the item.
-    private static int tiers(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        ServerPlayer player = ctx.getSource().getPlayerOrException();
-        ServerLevel level = ctx.getSource().getLevel();
-        ItemStack stack = player.getMainHandItem();
-        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
-
-        if (!(stack.getItem() instanceof ITieredItem<?> tiered)) {
-            ctx.getSource().sendFailure(Component.literal("tiers: " + itemId + " is not an MnA tiered item"));
-            return 0;
-        }
-
-        int mnaAnswer = tiered.resolveTier(level, stack);
-        int fixedAnswer = TierRules.resolve(level, stack);
-        RegistryAccess access = level.registryAccess();
-        int count = 0;
-        for (Recipe<?> recipe : level.getRecipeManager().getRecipes()) {
-            ItemStack result = recipe.getResultItem(access);
-            if (result == null || result.getItem() != stack.getItem()) {
-                continue;
-            }
-            count++;
-            ResourceLocation serializerId = ForgeRegistries.RECIPE_SERIALIZERS.getKey(recipe.getSerializer());
-            ResourceLocation typeId = ForgeRegistries.RECIPE_TYPES.getKey(recipe.getType());
-            String tier = (recipe instanceof IMARecipe maRecipe) ? String.valueOf(maRecipe.getTier()) : "-";
-            MNapBase.LOGGER.info("tiers:   " + recipe.getId() + " serializer=" + serializerId + " type=" + typeId
-                + " tier=" + tier);
-        }
-
-        String message = "tiers: " + itemId + " MnA resolves " + mnaAnswer + ", fixed " + fixedAnswer + ", cached "
-            + tiered.getCachedTier() + ", " + count + " recipes";
         MNapBase.LOGGER.info(message);
         ctx.getSource().sendSuccess(() -> Component.literal(message), false);
         return Command.SINGLE_SUCCESS;

@@ -20,9 +20,6 @@
     "ChunkMapAccessor"
   ],
   "client": [
-    "GuiLodestarV2Mixin",
-    "ClientEventHandlerMixin",
-    "ClientMessageHandlerMixin",
     "CompassNeedleMixin"
   ],
   "injectors": {

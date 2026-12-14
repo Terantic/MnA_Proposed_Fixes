@@ -25,11 +25,19 @@ description='''${mod_description}'''
     ordering="NONE"
     side="BOTH"
 
-# Mana and Artifice, the mod this addon patches.  Exactly 3.1.11: the mixins target that version's bytecode.
+# Mana and Artifice, the mod this addon patches.  Exactly 4.0.0: the mixins target that version's bytecode.
 # AFTER: MnA loads first.
 [[dependencies.${mod_id}]]
     modId="mna"
     mandatory=true
-    versionRange="[3.1.11]"
+    versionRange="[4.0.0]"
     ordering="AFTER"
+    side="BOTH"
+
+# TerraBlender, which MnA 4.0.0 requires.  The biome pre-check reads how many regions it split a dimension into.
+[[dependencies.${mod_id}]]
+    modId="terrablender"
+    mandatory=true
+    versionRange="[3.0.1.10,)"
+    ordering="NONE"
     side="BOTH"
