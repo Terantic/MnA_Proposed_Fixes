@@ -1,6 +1,6 @@
 # MnA Proposed Fixes
 
-An unofficial Forge addon for **Mana and Artifice 3.1.11** (Minecraft 1.20.1). It stops the Ritual of Locating and the Thaumaturgic Compass from freezing or crashing the server, makes the compass's "New Generation Only" mode find what its name says, records where a found structure really is, and fixes several smaller MnA bugs.
+An unofficial Forge addon for **Mana and Artifice 4.0.0** (Minecraft 1.20.1). It stops the Ritual of Locating and the Thaumaturgic Compass from freezing or crashing the server, makes the compass's "New Generation Only" mode find what its name says, records where a found structure really is, and fixes several smaller MnA bugs.
 
 The addon changes MnA only through Mixins, at runtime. This repository contains no MnA code or assets. It is meant both as a stopgap for players and packs and as a worked example for MnA's developer: each fix below says what goes wrong in MnA and which MnA code the addon patches.
 
@@ -8,29 +8,27 @@ Not affiliated with or endorsed by the author of Mana and Artifice.
 
 ## Requirements
 
-- Minecraft 1.20.1 with Forge or NeoForge, version 47.1.99 or later. Tested on Forge 47.4.28 and NeoForge 47.1.99.
-- Mana and Artifice **exactly 3.1.11**. The mixins target that version's code, so Forge refuses to load the addon with any other version.
-- Install it on the server and on every client. The search fixes run on the server; the tooltip, compass needle, construct task editor and rejoin fixes run on the client.
+- Minecraft 1.20.1 with Forge or NeoForge, version 47.1.99 or later. Tested on Forge 47.4.28; not yet tested on NeoForge with MnA 4.0.0.
+- Mana and Artifice **exactly 4.0.0**. The mixins target that version's code, so Forge refuses to load the addon with any other version. For MnA 3.1.11, use the addon's 1.0.x version (branch `core`).
+- TerraBlender 3.0.1.10 or later. MnA 4.0.0 requires it too, so every MnA 4.0.0 install already has it. The addon reads how TerraBlender splits a world's biomes into regions (see [The search engine](#the-search-engine)).
+- Install it on the server and on every client. The search fixes run on the server; the compass needle fix runs on the client.
 
 ## Summary
 
-| Area | Problem in MnA 3.1.11 | With the addon |
+| Area | Problem in MnA 4.0.0 | With the addon |
 |---|---|---|
 | Ritual of Locating | The whole search runs inside one server tick; a target that can't generate can hold the server for minutes, and a dedicated server's watchdog kills it after 60 s | The ritual waits while the search runs a little each tick, then MnA finishes it as usual |
 | Thaumaturgic Compass | Same search, same freeze, on every sneak-use | The search runs in the background; the result arrives when it's done |
 | Other callers of MnA's locate | Same freeze | The same search engine, capped at 5 s |
-| Search speed | Vanilla's locate, checked candidate by candidate | Same answers as vanilla, far less work |
+| Search speed | Vanilla's locate, checked candidate by candidate | Same answers as vanilla. Cheap tests skip some candidates, though fewer with MnA 4.0.0 (see [The search engine](#the-search-engine)) |
 | "New Generation Only" (structures) | Skips structures an earlier search returned; each use points farther away, and nothing checks whether anyone has been there | Finds the nearest structure nobody has been near, the same one every time |
 | "New Generation Only" (biomes) | Biome compasses have no modes | New: a mode toggle for Biome compasses |
 | Compass target | A structure is tracked at its start chunk's corner, at Y 0 | The real centre and height are recorded too; MnA's needle points at the centre |
 | Compass mode | Every result resets the mode | The mode is kept |
 | Biome compass | Can re-search only once | Re-searches work every time |
 | Compass use | A right-click aimed at a block does nothing | The click searches or toggles as it should |
-| "Requires Tier X" tooltips | Can show the wrong tier, and a different one each launch | Shows the tier from MnA's own recipes |
 | Curios | MnA curios in Curios' generic slot lose their effects | They work in the generic slot too |
-| Construct task editor | Recenter can push the nodes off the panel; a green tether preview doesn't always connect | Recenter centres the nodes; green means it connects |
 | Startup | A race in spell-adjuster registration can crash the game while loading | Registration is made thread-safe |
-| Rejoining a world | Some packs disconnect the player on rejoin | MnA's early login message waits for the world |
 
 ## Search fixes
 
@@ -38,7 +36,7 @@ Not affiliated with or endorsed by the author of Mana and Artifice.
 
 The Ritual of Locating and the Thaumaturgic Compass both go through `WorldUtils.locateStructure`, which calls vanilla's `ChunkGenerator.findNearestMapStructure` with a radius of 100 on the server thread, and `WorldUtils.locateBiome`, which calls `ServerLevel.findClosestBiome3d` with a radius of 6,400 blocks. Neither returns until it has an answer.
 
-When the target can't generate, the structure search checks every candidate position in all 100 rings: 201 × 201 = 40,401 of them. A common case: a link to the vanilla desert pyramid while YUNG's Better Desert Temples replaces it. YUNG's stops the structure from being built, but the vanilla structure set stays registered, so locate keeps finding candidates and never a structure. Each candidate needs terrain heights before its biome is even checked. On a Terralith world, one such Ritual of Locating measured **700 s (about 12 minutes) of server-thread work**. On a dedicated server, Minecraft's watchdog stops the server after 60 s. Biome searches have the same shape: a biome absent from the search area held the Overworld's server thread for 118.7 s.
+When the target can't generate, the structure search checks every candidate position in all 100 rings: 201 × 201 = 40,401 of them. A common case: a link to the vanilla desert pyramid while YUNG's Better Desert Temples replaces it. YUNG's stops the structure from being built, but the vanilla structure set stays registered, so locate keeps finding candidates and never a structure. Each candidate needs terrain heights before its biome is even checked. On a Terralith world with MnA 3.1.11, one such Ritual of Locating measured **700 s (about 12 minutes) of server-thread work**; MnA 4.0.0 runs the same search code. On a dedicated server, Minecraft's watchdog stops the server after 60 s. Biome searches have the same shape: a biome absent from the search area held the Overworld's server thread for 118.7 s.
 
 MnA's `catch (Throwable)` around the call can't help: the problem is the time, not an exception.
 
@@ -46,12 +44,12 @@ MnA's `catch (Throwable)` around the call can't help: the problem is the time, n
 
 The addon has its own structure search (`search/SearchJob`) that gives vanilla's answer in far less work:
 
-- It visits candidates in exactly vanilla's ring order and reaches vanilla's verdict on each, so it returns the same structure vanilla's locate would. This was checked side by side against vanilla's locate, in a dev world and in a full modpack: villages, pillager outposts, YUNG's desert temples, igloos, Nether fortresses and others.
-- Cheap tests come first. One is the placement's own rule (frequency and exclusion zones), which vanilla's world generator applies before building a structure but vanilla's locate never asks. Another is a single biome sample at the top of the world, used only where it provably can't reject a position vanilla would accept. That holds for Terralith-style biome layouts, but not for vanilla's own, where the test switches itself off. Both tests are used only in regions with no saved chunks: saved data may come from older world generation, and vanilla reads it first, so candidates in saved regions go straight to vanilla's check.
+- It visits candidates in exactly vanilla's ring order and reaches vanilla's verdict on each, so it returns the same structure vanilla's locate would. This was checked side by side against vanilla's locate, in a dev world and in a full modpack: villages, pillager outposts, YUNG's desert temples, igloos, Nether fortresses and others. It was checked again with MnA 4.0.0 and TerraBlender: villages, swamp huts, YUNG's desert temples and MnA's fairy glade.
+- Cheap tests come first. One is the placement's own rule (frequency and exclusion zones), which vanilla's world generator applies before building a structure but vanilla's locate never asks. Another is a single biome sample at the top of the world, used only where it provably can't reject a position vanilla would accept. That holds for Terralith-style biome layouts, but not for vanilla's own, where the test switches itself off. It also switches off when TerraBlender splits a dimension's biomes into regions: the test can read only the world's own biome table, not the regions' tables. MnA 4.0.0 adds two such regions to the Overworld (its Witchwood forests), so with MnA 4.0.0 this test is always off there. Both tests are used only in regions with no saved chunks: saved data may come from older world generation, and vanilla reads it first, so candidates in saved regions go straight to vanilla's check.
 - Whatever these tests can't settle goes to vanilla's own per-candidate check.
 - Structures the engine doesn't handle stay with vanilla, unchanged: anything that isn't a single random-spread placement, such as vanilla strongholds, and structure sets with several placements.
 
-The blocked desert-pyramid search that held the server for 700 s now takes a few seconds of work, spread over about 25 seconds of play at a steady 20 TPS.
+With MnA 3.1.11, the blocked desert-pyramid search that held the server for 700 s took a few seconds of work, spread over about 25 seconds of play at a steady 20 TPS. With MnA 4.0.0, where the biome test is off, it runs until it gives up: about a minute of work spread over 2 minutes, still at a steady 20 TPS on a dedicated server (see [Known limits](#known-limits)).
 
 ### Paced searches
 
@@ -74,7 +72,7 @@ Paced searches run a step at a time at the end of each server tick, 10 ms of wor
 
 **Other callers.** Any other call into MnA's locate, for example from another mod, can't wait for a paced answer. It runs on the engine in one go, capped at 5 seconds, and ends as not found at the cap (patches `WorldUtils.locateStructure`).
 
-**Biome searches** run vanilla's own spiral, in steps, for the same answer as vanilla. This covers vanilla's two biome sources: the multi-noise one (Overworld and Nether) and the End's. Dimensions with any other biome source keep MnA's own search.
+**Biome searches** run vanilla's own spiral, in steps, for the same answer as vanilla. This covers vanilla's two biome sources: the multi-noise one (Overworld and Nether, TerraBlender's regions included) and the End's. Dimensions with any other biome source keep MnA's own search.
 
 ### "New Generation Only" for structures
 
@@ -111,12 +109,6 @@ The three fixes below match the workarounds MagiChem's Traveller's Compass alrea
 
 ## Other fixes
 
-### "Requires Tier X" tooltips
-
-MnA takes an item's tier from the first of its recipes after sorting them. But the comparator treats a recipe of any other type as equal to every tier, and the recipe list comes in a different order each launch. So the tier shown can be wrong, and can change from launch to launch. This is common with MagiChem, which adds many recipes for MnA items: for example, the Gold Smart Head showed Tier 5 instead of 3. MagiChem warns about it in chat when a player joins.
-
-The addon shows the lowest tier among MnA's own recipes for the item (patches `ClientEventHandler.onTooltipRender`; the rule is in `tier/TierRules`). Only the tooltip changes; no gameplay reads this value.
-
 ### MnA curios in Curios' generic slot
 
 MnA checks for a curio only in its named slot (ring, necklace, ...) through `CuriosInterop.IsItemInCurioSlot`. Curios lets anything that fits a named slot go in the generic "curio" slot too, but MnA didn't count it there. For example:
@@ -129,19 +121,16 @@ A copy in the generic slot could also hide a second copy in the named slot.
 
 The addon also accepts a curio found in the generic slot. It can only turn MnA's "not equipped" into "equipped", never the reverse. Keybinds that MnA ties to a named slot are left as MnA built them.
 
-### Construct task editor
-
-Two fixes in MnA's task editor for constructs (`GuiLodestarV2`):
-- **Recenter.** Recentering, which also runs each time the screen opens or resizes, moved the graph to a fixed point that ignores where the panel sits on the screen. At larger window sizes the nodes landed off the panel, and you had to zoom out and pan to find them. The addon centres the nodes and groups on the panel at any window size.
-- **Tether preview.** The preview colour used the raw mouse position, but the drop uses the zoom-scaled one. So away from zoom 1, a green preview didn't always connect. The addon makes the preview use the same position as the drop, so green means it will connect.
-
 ### Startup crash in spell-adjuster registration
 
 `SpellCaster.registerAdjuster` adds to a plain list with no lock. Forge loads mods in parallel, so two mods registering adjusters at the same time can lose adjusters, or crash the game during loading with `ArrayIndexOutOfBoundsException` inside `SpellCaster.registerAdjuster`. This was seen with MnA Attributes in a large pack. The addon holds a lock around the add. A stress test lost most adds without the lock and none with it.
 
-### Disconnect when rejoining a world
+## Fixed in MnA 4.0.0
 
-MnA handles some of its network messages on the network thread and looks up the client world there. One such message, `RecalculateGuidebookUnlocks`, is sent during login. If it arrives before the client world exists, Forge's lookup throws and the connection drops, with "Connection Lost / Internal Exception: java.lang.NullPointerException". In a large pack, rejoining an affected world within the same game session disconnected the player every time, with or without this addon. The addon queues such a message for the main thread, which runs it once the login has built the world (patches `ClientMessageHandler`).
+The addon's version for MnA 3.1.11 also fixed these. MnA 4.0.0 fixes them itself, so this version leaves them to MnA:
+- **"Requires Tier X" tooltips** could show the wrong tier, and a different one each launch. MnA 4.0.0 shows the lowest tier among the tiered recipes that make the item.
+- **The construct task editor:** recenter could push the nodes off the panel, and a green tether preview didn't always connect. MnA 4.0.0 centres the nodes and fits the zoom, and its preview and drop find the target the same way.
+- **Rejoining a world** could disconnect the player when an MnA message arrived before the client world existed. MnA 4.0.0 now looks up the world on the main thread and drops a message that arrives with no world.
 
 ## Configuration
 
@@ -161,7 +150,7 @@ The settings also apply while the world runs, but Forge's file watcher can miss 
 
 ## For modpack authors
 
-- The addon makes searches for targets that can't generate harmless, but they still cost a little work each time. If your pack replaces vanilla structures with other mods' versions (YUNG's temples, for example), you can also give the vanilla structures an empty biome list (`"biomes": []` in a datapack override of their structure JSON). Then they have no placements, and locate returns at once. Don't empty the `#minecraft:has_structure/*` biome tags instead: other mods' structures use them.
+- The addon makes searches for targets that can't generate harmless to the server, but the player still waits: with MnA 4.0.0, 2 minutes before the miss message. If your pack replaces vanilla structures with other mods' versions (YUNG's temples, for example), you can also give the vanilla structures an empty biome list (`"biomes": []` in a datapack override of their structure JSON). Then they have no placements, and locate returns at once. Don't empty the `#minecraft:has_structure/*` biome tags instead: other mods' structures use them.
 - The addon logs one line for each search it routes or finishes (`compass search:`, `ritual search:`, `locate route:` and similar), with its result and cost.
 
 ## For developers
@@ -249,7 +238,7 @@ With `debug.commands = true`, operators get `/mnapfixes`:
 - for structures: `bench`, `ringtest`, `search`, `searchpaced`, `parity`, `skipknown`, `newsearch` and `locate`;
 - for biomes: `biomeparity`, `biomenew` and `biomenewparity`;
 - for the true target: `target`;
-- for the other fixes: `adjusters`, `adjusterrace` and `tiers`.
+- for the spell-adjuster fix: `adjusters` and `adjusterrace`.
 
 They measure the engine and compare it with vanilla. Some run unpaced and can freeze the server for a while, and some change the world (`skipknown` claims structures), so leave them off on a live server.
 
@@ -262,11 +251,12 @@ Java 17. `gradlew build` writes `build/libs/mnapfixes-<version>.jar`.
 - `mixin/`: every patch to MnA or vanilla, each with a comment saying what it changes and why.
 - `search/`: the search engine, the scheduler, and the "New Generation Only" tests.
 - `api/`: what other mods can use.
-- `config/`, `tier/`, `visual/`: the settings, the tooltip rule and the ritual visuals.
+- `config/`, `visual/`: the settings and the ritual visuals.
 
 ## Known limits
 
 - Structures the engine doesn't handle, such as vanilla strongholds, run vanilla's search as before.
+- With MnA 4.0.0 the cheap biome test is off in the Overworld (see [The search engine](#the-search-engine)). So a compass or ritual structure search whose target can't generate, or is very far away, runs all 2,400 steps: 2 minutes before MnA's miss message, by which time it has covered about the nearest 24 of the 100 rings. For vanilla structures a pack has replaced, the tip under [For modpack authors](#for-modpack-authors) ends these searches at once.
 - Biome searches have no step limit. A biome that doesn't exist within MnA's 6,400-block range takes about ten minutes of background searching before the compass or ritual reports a miss. The server keeps running normally meanwhile.
 - In biome "New Generation Only", a rare biome near explored land can turn a quick find into a search of the whole range.
 - The ritual's visuals are placeholders.
