@@ -67,11 +67,6 @@ public final class MnaSearches {
         return search != null && search.mode() != ThaumaturgicCompass.getTrackMode(stack);
     }
 
-    // True while MnA is running a compass search for this player.
-    public static boolean isSearching(ServerPlayer player) {
-        return byPlayer.containsKey(player.getUUID());
-    }
-
     // A player who leaves takes their compass search along.  Vanilla has marked them as disconnected by now,
     // so MnA sends no message.  A ritual goes on without its caster, as MnA designed it.
     @SubscribeEvent

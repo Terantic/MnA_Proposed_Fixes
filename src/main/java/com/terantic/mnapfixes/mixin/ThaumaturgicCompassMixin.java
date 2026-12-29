@@ -10,6 +10,8 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
@@ -122,26 +124,22 @@ public abstract class ThaumaturgicCompassMixin {
         }
     }
 
-    // We use this to use our paced engine search (biome edition).  MnA's own search runs when the engine
-    // refuses it.
-    @Inject(method = "search_biome", at = @At("HEAD"), cancellable = true)
-    private static void mnapfixes$onSearchBiome(ServerPlayer player, ItemStack stack, CallbackInfo ci) {
-        if (!MnapConfig.biomeNewModeEnabled() || !ThaumaturgicCompass.getTrackMode(stack)
-                || MnaSearches.isSearching(player)
-                || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
-            return;
-        }
-        try {
-            MNapBase.LOGGER.info("compass search: {} with {}, key={}, biome, newOnly={}, origin={}",
-                player.getGameProfile().getName(), ForgeRegistries.ITEMS.getKey(stack.getItem()),
-                ThaumaturgicCompass.getTrackedID(stack), ThaumaturgicCompass.getTrackMode(stack),
-                player.blockPosition());
-            if (CompassSearches.startBiome(player, stack)) {
-                ci.cancel();
+    // A Biome compass in "New Generation Only": Mnap's search in the place of MnA's.  MnA waits for it as for its own.
+    @WrapOperation(method = "search_biome", at = @At(value = "INVOKE",
+        target = "Lcom/mna/rituals/effects/WorldUtils;locateBiomeAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Ljava/util/concurrent/CompletableFuture;"))
+    private static CompletableFuture<BlockPos> mnapfixes$searchNewOnly(ServerLevel level, BlockPos origin,
+            ResourceLocation key, Operation<CompletableFuture<BlockPos>> original, ServerPlayer player, ItemStack stack) {
+        if (MnapConfig.biomeNewModeEnabled() && ThaumaturgicCompass.getTrackMode(stack)) {
+            try {
+                CompletableFuture<BlockPos> search = CompassSearches.startBiome(level, origin, key);
+                if (search != null) {
+                    return search;
+                }
+            } catch (RuntimeException e) {
+                MNapBase.LOGGER.error("biome search: could not start for {}, left to MnA", key, e);
             }
-        } catch (RuntimeException e) {
-            MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
         }
+        return original.call(level, origin, key);
     }
 
     // MnA's own search has just started.  Remember it under the player's ID, so it can be ended when they leave.
