@@ -1,18 +1,22 @@
 package com.terantic.mnapfixes.mixin;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTarget;
 import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.search.CompassSearches;
+import com.terantic.mnapfixes.search.MnaSearches;
 import com.terantic.mnapfixes.search.TargetHandoff;
 
 import net.minecraft.core.BlockPos;
@@ -22,6 +26,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -120,7 +125,7 @@ public abstract class ThaumaturgicCompassMixin {
     @Inject(method = "search_structure", at = @At("HEAD"), cancellable = true)
     private static void mnapfixes$onSearchStructure(ServerPlayer player, ItemStack stack, boolean skipGeneratedChunks,
             CallbackInfo ci) {
-        if (!skipGeneratedChunks
+        if (!skipGeneratedChunks || MnaSearches.isSearching(player)
                 || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure) {
             return;
         }
@@ -142,6 +147,7 @@ public abstract class ThaumaturgicCompassMixin {
     @Inject(method = "search_biome", at = @At("HEAD"), cancellable = true)
     private static void mnapfixes$onSearchBiome(ServerPlayer player, ItemStack stack, CallbackInfo ci) {
         if (!MnapConfig.biomeNewModeEnabled() || !ThaumaturgicCompass.getTrackMode(stack)
+                || MnaSearches.isSearching(player)
                 || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
             return;
         }
@@ -156,5 +162,31 @@ public abstract class ThaumaturgicCompassMixin {
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
         }
+    }
+    
+    // MnA's own search has just started.  Remember it under the player's ID, so it can be ended when they leave.
+    @ModifyExpressionValue(method = "search_structure", at = @At(value = "INVOKE",
+        target = "Lcom/mna/rituals/effects/WorldUtils;locateStructureAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Ljava/util/concurrent/CompletableFuture;"))
+    private static CompletableFuture<BlockPos> mnapfixes$trackStructureSearch(CompletableFuture<BlockPos> search,
+            ServerPlayer player) {
+        MnaSearches.trackFor(player, search);
+        return search;
+    }
+
+    // The same for biomes.
+    @ModifyExpressionValue(method = "search_biome", at = @At(value = "INVOKE",
+        target = "Lcom/mna/rituals/effects/WorldUtils;locateBiomeAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Ljava/util/concurrent/CompletableFuture;"))
+    private static CompletableFuture<BlockPos> mnapfixes$trackBiomeSearch(CompletableFuture<BlockPos> search,
+            ServerPlayer player) {
+        MnaSearches.trackFor(player, search);
+        return search;
+    }
+
+    // finishSearch writes to the ItemStack object from the click.  If the compass has moved since then, hand it
+    // the object the player has now.  A miss needs no compass, only the message.
+    @ModifyVariable(method = "finishSearch", at = @At("HEAD"), argsOnly = true)
+    private static ItemStack mnapfixes$followCompass(ItemStack held, ServerPlayer player, ItemStack stack,
+            ServerLevel level, BlockPos pos, ResourceLocation key, ThaumaturgicCompass.TrackType type) {
+        return pos == null ? held : MnaSearches.findMoved(player, held, key, type);
     }
 }

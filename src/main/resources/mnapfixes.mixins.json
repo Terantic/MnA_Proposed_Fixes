@@ -15,10 +15,13 @@
     "TemplateStructurePieceAccessor",
     "ShipwreckPieceAccessor",
     "StructurePlacementAccessor",
-    "ChunkMapAccessor"
+    "ChunkMapAccessor",
+    "WorldUtilsMixin",
+    "StructureSearchMixin"
   ],
   "client": [
-    "CompassNeedleMixin"
+    "CompassNeedleMixin",
+    "EffectParticleSpawnerMixin"
   ],
   "injectors": {
     "defaultRequire": 1
