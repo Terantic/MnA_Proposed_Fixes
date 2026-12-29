@@ -15,7 +15,6 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import com.mna.items.artifice.ThaumaturgicCompass;
-import com.mna.rituals.effects.WorldUtils;
 import com.mna.spells.SpellAdjuster;
 import com.mna.spells.SpellCaster;
 import com.mojang.brigadier.Command;
@@ -38,7 +37,6 @@ import com.terantic.mnapfixes.search.RegionSnapshot;
 import com.terantic.mnapfixes.search.RingIterator;
 import com.terantic.mnapfixes.search.SearchJob;
 import com.terantic.mnapfixes.search.SearchScheduler;
-import com.terantic.mnapfixes.search.TargetHandoff;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -160,10 +158,6 @@ public class BenchCommand {
                 .then(Commands.argument("radius", IntegerArgumentType.integer(8, 6400))
                     .executes(BenchCommand::biomeNewParity)));
 
-        LiteralArgumentBuilder<CommandSourceStack> locate = Commands.literal("locate")
-            .then(Commands.argument("structure", ResourceKeyArgument.key(Registries.STRUCTURE))
-                .executes(BenchCommand::locate));
-
         event.getDispatcher().register(Commands.literal("mnapfixes")
             // Op level 2, and only while the server config's debug.commands is on.
             .requires(src -> src.hasPermission(2) && MnapConfig.debugCommandsEnabled())
@@ -179,8 +173,7 @@ public class BenchCommand {
             .then(target)
             .then(newSearch)
             .then(biomeNew)
-            .then(biomeNewParity)
-            .then(locate));
+            .then(biomeNewParity));
     }
 
     // The fixed heights the bench tries a biome sample at (the log's "A"); BiomePrecheck uses the top one.
@@ -718,25 +711,6 @@ public class BenchCommand {
         });
         MNapBase.LOGGER.info("bench: {} started", name);
         source.sendSuccess(() -> Component.literal(name + ": started"), false);
-        return Command.SINGLE_SUCCESS;
-    }
-
-    // /mnapfixes locate <structure>: MnA's own structure locate, called the way another mod would (unpaced, from
-    // where you stand, MnA's 100 rings).  WorldUtilsMixin runs it on the engine at once, held to the server
-    // config's search.unpacedCapMs.
-    private static int locate(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
-        Holder.Reference<Structure> structure = ResourceKeyArgument.getStructure(ctx, "structure");
-        CommandSourceStack source = ctx.getSource();
-        BlockPos origin = BlockPos.containing(source.getPosition());
-        long start = System.nanoTime();
-        BlockPos found = WorldUtils.locateStructure(source.getLevel(), origin, structure.key().location(), false);
-        long ms = (System.nanoTime() - start) / 1_000_000;
-        // No compass takes the target worked out for this result; empty the slot so it can't linger.
-        TargetHandoff.clear();
-        String summary = "locate " + structure.key().location() + " from " + origin.toShortString() + ": "
-            + (found == null ? "none" : found.toShortString()) + " in " + ms + " ms";
-        MNapBase.LOGGER.info("bench: {}", summary);
-        source.sendSuccess(() -> Component.literal(summary), false);
         return Command.SINGLE_SUCCESS;
     }
 

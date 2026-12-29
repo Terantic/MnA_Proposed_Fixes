@@ -241,7 +241,10 @@ public final class CompassSearches {
         if (job.status() == SearchJob.Status.FOUND) {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_success"));
             TargetHandoff.offer(job.level().dimension(), job.result(), key, target);
+            // setTrackedPosition switches the mode off; put it back, as MnA does for its own searches.
+            boolean mode = ThaumaturgicCompass.getTrackMode(stack);
             ThaumaturgicCompass.setTrackedPosition(stack, job.level().dimension(), job.result(), key, type);
+            stack.getTag().putBoolean(ThaumaturgicCompass.trackingMode, mode);
             MinecraftForge.EVENT_BUS.post(new CompassTargetDeliveredEvent(player, stack, key, job.result()));
         } else {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_fail"));

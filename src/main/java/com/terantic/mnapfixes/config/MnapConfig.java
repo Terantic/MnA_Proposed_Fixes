@@ -16,7 +16,6 @@ public final class MnapConfig {
     // Handles to the settings (not the values themselves).
     private static final ForgeConfigSpec.IntValue TICK_BUDGET_MS;
     private static final ForgeConfigSpec.IntValue STRUCTURE_GIVE_UP_STEPS;
-    private static final ForgeConfigSpec.IntValue UNPACED_CAP_MS;
     private static final ForgeConfigSpec.BooleanValue BIOME_NEW_MODE;
     private static final ForgeConfigSpec.IntValue BIOME_NEW_RADIUS;
     private static final ForgeConfigSpec.BooleanValue DEBUG_COMMANDS;
@@ -38,14 +37,6 @@ public final class MnapConfig {
                      "Read when a search starts, and when a ritual resumes after a restart.",
                      "Biome searches have no step limit; the edge of their spiral ends them.")
             .defineInRange("structureGiveUpSteps", 2400, 200, 36000);
-
-        UNPACED_CAP_MS = builder
-            .comment("The longest one unpaced structure search may run, in milliseconds; the server does nothing else meanwhile.",
-                     "Unpaced: a call into Mana and Artifice's own locate that must answer at once (from another mod, or from a",
-                     "compass or ritual whose paced search couldn't run).  At the cap the search ends as not found.",
-                     "Searches the engine refuses (vanilla's stronghold, for one) run vanilla's own search, without this cap.",
-                     "Keep it well under max-tick-time in server.properties (60000 by default).")
-            .defineInRange("unpacedCapMs", 5000, 100, 30000);
 
         SEARCHES_PER_TICK = builder
             .comment("How many paced searches may take a step each server tick; the others wait their turn, first come,",
@@ -102,11 +93,6 @@ public final class MnapConfig {
         return value(STRUCTURE_GIVE_UP_STEPS);
     }
 
-    // The longest one unpaced search may run, in nanoseconds.  Read once, when the search starts.
-    public static long unpacedCapNanos() {
-        return value(UNPACED_CAP_MS) * 1_000_000L;
-    }
-
     // How many paced searches may step each server tick (0: no limit).  Read every tick.
     public static int searchesPerTick() {
         return value(SEARCHES_PER_TICK);
@@ -139,10 +125,10 @@ public final class MnapConfig {
 
     private static void log(String what, ModConfigEvent event) {
         if (event.getConfig().getSpec() == SPEC) {
-            MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, structureGiveUpSteps={}, unpacedCapMs={}, "
+            MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, structureGiveUpSteps={}, "
                 + "searchesPerTick={}, biomeNewMode={}, radiusChunks={}, debugCommands={}", what,
                 event.getConfig().getFileName(), TICK_BUDGET_MS.get(), STRUCTURE_GIVE_UP_STEPS.get(),
-                UNPACED_CAP_MS.get(), SEARCHES_PER_TICK.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get(),
+                SEARCHES_PER_TICK.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get(),
                 DEBUG_COMMANDS.get());
         }
     }

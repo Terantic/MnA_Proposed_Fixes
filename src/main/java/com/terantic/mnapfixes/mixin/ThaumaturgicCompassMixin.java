@@ -5,12 +5,9 @@ import java.util.List;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTarget;
@@ -45,24 +42,6 @@ import net.minecraftforge.registries.ForgeRegistries;
 @Mixin(value = ThaumaturgicCompass.class, remap = false)
 public abstract class ThaumaturgicCompassMixin {
 
-    // setTrackedPosition writes tracking_mode = false with every result, which reset the compass's
-    // "New Generation Only" mode after each search.
-    // This was the jerk that kept causing the compass to flip back to 'false' on every result.
-    // Just skip that write and it's fine.
-    @WrapOperation(
-        method = "setTrackedPosition",
-        at = @At(value = "INVOKE",
-                 target = "Lnet/minecraft/nbt/CompoundTag;putBoolean(Ljava/lang/String;Z)V",
-                 remap = true))
-    private static void mnapfixes$keepTrackingMode(CompoundTag tag, String key, boolean value,
-            Operation<Void> original) {
-        if ("tracking_mode".equals(key)) {
-            return;
-        } else {
-            original.call(tag, key, value);
-        }
-    }
-
     // MnA has just written a fresh LodestonePos.  If a target was worked out for exactly this result,
     // add it inside.  Any later setTrackedPosition replaces LodestonePos, and the extension with it.
     @Inject(method = "setTrackedPosition", at = @At("RETURN"))
@@ -81,17 +60,6 @@ public abstract class ThaumaturgicCompassMixin {
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("compass target: write failed for {}", key, e);
         }
-    }
-
-    // MnA saves a biome result as a Structure compass.  That is a problem.  search_biome passes
-    // TrackType.Structure to setTrackedPosition; pass Biome instead.
-    @ModifyArg(
-        method = "search_biome",
-        at = @At(value = "INVOKE",
-                 target = "Lcom/mna/items/artifice/ThaumaturgicCompass;setTrackedPosition(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Lcom/mna/items/artifice/ThaumaturgicCompass$TrackType;)V"),
-        index = 4)
-    private static ThaumaturgicCompass.TrackType mnapfixes$biomeTrackType(ThaumaturgicCompass.TrackType type) {
-        return ThaumaturgicCompass.TrackType.Biome;
     }
 
     // MnA's 'useOn' returns SUCCESS but does nothing.  This is why right-clicks on blocks failed: a use while
@@ -152,7 +120,8 @@ public abstract class ThaumaturgicCompassMixin {
     @Inject(method = "search_structure", at = @At("HEAD"), cancellable = true)
     private static void mnapfixes$onSearchStructure(ServerPlayer player, ItemStack stack, boolean skipGeneratedChunks,
             CallbackInfo ci) {
-        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure) {
+        if (!skipGeneratedChunks
+                || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure) {
             return;
         }
         try {
@@ -172,7 +141,8 @@ public abstract class ThaumaturgicCompassMixin {
     // refuses it.
     @Inject(method = "search_biome", at = @At("HEAD"), cancellable = true)
     private static void mnapfixes$onSearchBiome(ServerPlayer player, ItemStack stack, CallbackInfo ci) {
-        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
+        if (!MnapConfig.biomeNewModeEnabled() || !ThaumaturgicCompass.getTrackMode(stack)
+                || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
             return;
         }
         try {

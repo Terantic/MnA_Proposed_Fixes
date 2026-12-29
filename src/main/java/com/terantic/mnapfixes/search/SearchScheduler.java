@@ -1,9 +1,7 @@
 package com.terantic.mnapfixes.search;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -17,12 +15,10 @@ import net.minecraftforge.fml.common.Mod;
 
 // Runs paced searches a step at a time, at the end of each server tick.  The searches wait in a line: each tick
 // the first searchesPerTick of them take a step and go to the back (0 in the config: all of them).
-// A ritual's search joins by asking in each tick its ritual is held, and steps only in those ticks.
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class SearchScheduler {
 
-    // asks: true for a ritual's search, which may step only in a tick where its ritual asked.
-    private record Entry(PacedSearch job, LongSupplier budgetNanos, int maxSteps, boolean asks, Runnable onDone) {}
+    private record Entry(PacedSearch job, LongSupplier budgetNanos, int maxSteps, Runnable onDone) {}
 
     // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
     private static final List<Entry> running = new ArrayList<>();
@@ -30,9 +26,6 @@ public class SearchScheduler {
     // The rotation last logged: how many searches were taking turns, and how many per tick (0, 0: off).
     private static int loggedSearches;
     private static int loggedTurns;
-
-    // The ritual searches that asked for a step this tick.  Jobs compare by identity.
-    private static final Set<PacedSearch> asked = new HashSet<>();
 
     // No step limit--used for biome searches and the bench.
     public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, Consumer<J> onDone) {
@@ -42,7 +35,7 @@ public class SearchScheduler {
     // After maxSteps steps, a job that is still running gives up (GAVE_UP) and finishes like any other.
     public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, int maxSteps,
             Consumer<J> onDone) {
-        running.add(new Entry(job, budgetNanos, maxSteps, false, () -> onDone.accept(job)));
+        running.add(new Entry(job, budgetNanos, maxSteps, () -> onDone.accept(job)));
     }
 
     // Takes a search out of the line.  No callback.  Compass uses this on a logout--or when a new search starts.
@@ -50,28 +43,12 @@ public class SearchScheduler {
         running.removeIf(entry -> entry.job() == job);
     }
 
-    // A ritual's search, stepped here like any other, but only in ticks where its ritual calls this; call it
-    // once in each tick the ritual is held.  The first call puts the search at the back of the line; a tick
-    // without a call takes it out of the line.  onDone runs once, when the search ends.
-    public static void ask(PacedSearch job, int maxSteps, Runnable onDone) {
-        asked.add(job);
-        for (Entry entry : running) {
-            if (entry.job() == job) {
-                return;
-            }
-        }
-        running.add(new Entry(job, MnapConfig::tickBudgetNanos, maxSteps, true, onDone));
-    }
-
-    // At each tick's end, drop ritual searches whose ritual didn't ask, then the front of the line takes its turns.
+    // At each tick's end, the front of the line takes its turns.
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
-        // A ritual's search whose ritual didn't ask this tick leaves the line, without a step.
-        running.removeIf(entry -> entry.asks() && !asked.contains(entry.job()));
-        asked.clear();
         // Read every tick, so an edited config applies at once.
         int perTick = MnapConfig.searchesPerTick();
         int turns = perTick == 0 ? running.size() : Math.min(perTick, running.size());
@@ -128,7 +105,6 @@ public class SearchScheduler {
             MNapBase.LOGGER.info("SearchScheduler: dropping {} unfinished search(es)", running.size());
             running.clear();
         }
-        asked.clear();
         loggedSearches = 0;
         loggedTurns = 0;
     }
