@@ -9,20 +9,15 @@ import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTargetDeliveredEvent;
 import com.terantic.mnapfixes.config.MnapConfig;
 
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.levelgen.structure.Structure;
 
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -30,10 +25,9 @@ import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-// Rituals got the metered treatment.  Now the compasses do too!
-// MnA's Thaumaturgic Compass searches inside the click, which can freeze the server.  Here the click starts a
-// search that SearchScheduler steps a little each tick (one search per player), and the result is written to the
-// compass when it ends, if that compass still wants it.  Searches the engine can't take stay with MnA.
+// Biome compasses in "New Generation Only", a mode MnA doesn't have for biomes.  The click starts a search that
+// SearchScheduler steps a little each tick (one search per player), and the result is written to the compass when it
+// ends, if that compass still wants it.  Every other compass search is MnA's own.
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public final class CompassSearches {
 
@@ -46,27 +40,6 @@ public final class CompassSearches {
 
     // One running search per player!  Server thread only, like the scheduler's list.
     private static final Map<UUID, Running> running = new HashMap<>();
-
-    // What the engine is looking for--or null if MnA is handling it.
-    public static Holder<Structure> route(ServerLevel level, ResourceLocation key) {
-        if (key == null) {
-            MNapBase.LOGGER.info("compass route: MnA (compass has no key)");
-            return null;
-        }
-        Holder<Structure> structure = level.registryAccess().registryOrThrow(Registries.STRUCTURE)
-            .getHolder(ResourceKey.create(Registries.STRUCTURE, key)).orElse(null);
-        if (structure == null) {
-            MNapBase.LOGGER.info("compass route: MnA ({} is not a structure)", key);
-            return null;
-        }
-        String refusal = SearchJob.refusal(level, HolderSet.direct(structure));
-        if (refusal != null) {
-            MNapBase.LOGGER.info("compass route: MnA ({}), {}", refusal, key);
-            return null;
-        }
-        MNapBase.LOGGER.info("compass route: engine, {}", key);
-        return structure;
-    }
 
     // The biome the engine should look for, or null if MnA is handling it.  The key is looked up the way MnA's
     // own WorldUtils.locateBiome does.
@@ -87,30 +60,6 @@ public final class CompassSearches {
         }
         MNapBase.LOGGER.info("compass route: engine, biome {}", key);
         return biome;
-    }
-
-    // Start a paced search for this compass.  Returns false when MnA owns the search.
-    public static boolean start(ServerPlayer player, ItemStack stack, boolean newOnly) {
-        ResourceLocation key = ThaumaturgicCompass.getTrackedID(stack);
-        ServerLevel level = player.serverLevel();
-        Holder<Structure> structure = route(level, key);
-        if (structure == null) {
-            return false;
-        }
-        if (isRepeat(player, stack, key, ThaumaturgicCompass.TrackType.Structure, newOnly)) {
-            return true;
-        }
-        // MnA's "New Generation Only" (skipGeneratedChunks) gets the real test: no full chunk under the structure
-        // (FootprintCheck), and nothing claimed.  100 rings, MnA's own radius.
-        SearchJob job = new SearchJob(level, structure, SearchJob.soleRandomSpread(level, structure),
-            BlockPos.containing(player.position()), 100,
-            newOnly ? SearchJob.Mode.NEW_ONLY : SearchJob.Mode.NORMAL);
-        UUID playerId = player.getUUID();
-        UUID jobId = track(player, stack, job, key, ThaumaturgicCompass.TrackType.Structure, newOnly);
-        int startTick = level.getServer().getTickCount();
-        SearchScheduler.start(job, MnapConfig::tickBudgetNanos, MnapConfig.structureGiveUpSteps(),
-            done -> deliver(done, playerId, jobId, key, startTick));
-        return true;
     }
 
     // Start a paced biome search for this compass, with MnA's own test and values (WorldUtils.locateBiome).
@@ -174,33 +123,17 @@ public final class CompassSearches {
         return jobId;
     }
 
-    // Runs once, on the server thread, when the scheduler finishes the job.
-    private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key, int startTick) {
-
-        MNapBase.LOGGER.info("compass result: {} after {} steps over {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}, mode={}, {} skipped ({} us of footprint checks)",
-            job.status(), job.steps(), job.level().getServer().getTickCount() - startTick,
-            job.workNanos() / 1_000_000, job.candidates(), job.confirmations(),
-            job.confirmNanos() / 1_000_000, job.longestStepNanos() / 1_000_000,
-            job.status() == SearchJob.Status.FOUND ? job.result() : "none",
-            job.presence(), job.mode(), job.skips().size(), job.footprintNanos() / 1_000);
-        for (String skip : job.skips()) {
-            MNapBase.LOGGER.info("compass result: skipped {}", skip);
-        }
-        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure,
-            job.mode() == SearchJob.Mode.NEW_ONLY);
-    }
-
-    // The same for a biome job.
+	// Runs once, on the server thread, when the scheduler finishes the job.
     private static void deliverBiome(BiomeSearchJob job, UUID playerId, UUID jobId, ResourceLocation key,
             int startTick) {
         MNapBase.LOGGER.info("compass result: biome {} after {} steps over {} ticks, {} ms of work, {} columns, longest step {} ms, result={}, {}",
             job.status(), job.steps(), job.level().getServer().getTickCount() - startTick,
             job.workNanos() / 1_000_000, job.columns(), job.longestStepNanos() / 1_000_000,
-            job.status() == SearchJob.Status.FOUND ? job.result() : "none", job.checkSummary());
+            job.status() == PacedSearch.Status.FOUND ? job.result() : "none", job.checkSummary());
             handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome, job.newOnly());
     }
 
-    // Either kind: find the player and the tagged compass, check the result still fits it, and write it.
+    // Find the player and the tagged compass, check the result still fits it, and write it.
     private static void handOver(PacedSearch job, UUID playerId, UUID jobId, ResourceLocation key,
             ThaumaturgicCompass.TrackType type, boolean newOnly) {
         Running current = running.get(playerId);
@@ -233,7 +166,7 @@ public final class CompassSearches {
                 newOnly ? "New Generation and Existing Chunks" : "New Generation Only", key);
             return;
         }
-        if (job.status() == SearchJob.Status.FOUND) {
+        if (job.status() == PacedSearch.Status.FOUND) {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_success"));
             // setTrackedPosition switches the mode off; put it back, as MnA does for its own searches.
             boolean mode = ThaumaturgicCompass.getTrackMode(stack);

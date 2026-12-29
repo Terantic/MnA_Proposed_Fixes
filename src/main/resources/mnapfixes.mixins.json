@@ -6,8 +6,6 @@
   "refmap": "mnapfixes.refmap.json",
   "mixins": [
     "ThaumaturgicCompassMixin",
-    "MultiNoiseBiomeSourceAccessor",
-    "ChunkGeneratorAccessor",
     "CuriosInteropMixin",
     "SpellCasterMixin",
     "SpellCasterAccessor",

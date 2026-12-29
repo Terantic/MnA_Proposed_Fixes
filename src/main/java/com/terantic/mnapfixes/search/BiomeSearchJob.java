@@ -40,7 +40,7 @@ public class BiomeSearchJob implements PacedSearch {
     // "New Generation Only": the test for each matching column; null in normal mode.
     private final BiomePatchCheck check;
 
-    private SearchJob.Status status = SearchJob.Status.RUNNING;
+    private PacedSearch.Status status = PacedSearch.Status.RUNNING;
     private BlockPos result;
     // Columns checked so far, and the spiral's last ring (radius / horizontalStep).
     private int columns;
@@ -91,17 +91,17 @@ public class BiomeSearchJob implements PacedSearch {
             ? new BiomePatchCheck(level, source, sampler, targets, MnapConfig.biomeNewRadiusChunks()) : null;
         if (targets.isEmpty()) {
             // Vanilla returns null here without searching: You're not going to find Plains in The End.
-            status = SearchJob.Status.NOT_FOUND;
+            status = PacedSearch.Status.NOT_FOUND;
         }
     }
 
     // Check columns until the budget is spent or the search ends.  At least one column per call.
-    public SearchJob.Status step(long budgetNanos) {
+    public PacedSearch.Status step(long budgetNanos) {
         long start = System.nanoTime();
         try {
-            while (status == SearchJob.Status.RUNNING) {
+            while (status == PacedSearch.Status.RUNNING) {
                 if (!spiral.hasNext()) {
-                    status = SearchJob.Status.NOT_FOUND;
+                    status = PacedSearch.Status.NOT_FOUND;
                 } else {
                     checkColumn(spiral.next());
                     if (System.nanoTime() - start >= budgetNanos) {
@@ -111,7 +111,7 @@ public class BiomeSearchJob implements PacedSearch {
             }
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("BiomeSearchJob: search failed after {} columns", columns, e);
-            status = SearchJob.Status.FAILED;
+            status = PacedSearch.Status.FAILED;
         }
         long elapsed = System.nanoTime() - start;
         steps++;
@@ -137,15 +137,15 @@ public class BiomeSearchJob implements PacedSearch {
                 }
                 result = pos;
                 found = holder;
-                status = SearchJob.Status.FOUND;
+                status = PacedSearch.Status.FOUND;
                 return;
             }
         }
     }
 
     public void giveUp() {
-        if (status == SearchJob.Status.RUNNING) {
-            status = SearchJob.Status.GAVE_UP;
+        if (status == PacedSearch.Status.RUNNING) {
+            status = PacedSearch.Status.GAVE_UP;
         }
     }
 
@@ -163,7 +163,7 @@ public class BiomeSearchJob implements PacedSearch {
         return level;
     }
 
-    public SearchJob.Status status() {
+    public PacedSearch.Status status() {
         return status;
     }
 

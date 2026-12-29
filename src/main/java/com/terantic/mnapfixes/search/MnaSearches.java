@@ -49,6 +49,7 @@ public final class MnaSearches {
         search.whenComplete((pos, error) -> unfinished.remove(search));
     }
 
+    // The same, for a compass search and its player.
     public static void trackFor(ServerPlayer player, ItemStack stack, CompletableFuture<BlockPos> future) {
         if (future.isDone()) {
             return;

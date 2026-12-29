@@ -148,7 +148,7 @@ dependencies {
 
 
     implementation fg.deobf("local:mna-forge-1.20.1:4.0.1:all")
-    implementation fg.deobf("local:TerraBlender-forge-1.20.1:3.0.1.10")
+    runtimeOnly fg.deobf("local:TerraBlender-forge-1.20.1:3.0.1.10")
     implementation fg.deobf("local:curios-forge:5.14.1+1.20.1")
     implementation fg.deobf("local:geckolib-forge-1.20.1:4.8.6")
 	

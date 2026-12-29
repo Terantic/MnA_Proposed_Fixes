@@ -62,11 +62,11 @@ public class SearchScheduler {
         List<Entry> finished = new ArrayList<>();
         for (Entry entry : stepping) {
             PacedSearch job = entry.job();
-            if (job.step(entry.budgetNanos().getAsLong()) == SearchJob.Status.RUNNING
+            if (job.step(entry.budgetNanos().getAsLong()) == PacedSearch.Status.RUNNING
                     && job.steps() >= entry.maxSteps()) {
                 job.giveUp();
             }
-            if (job.status() == SearchJob.Status.RUNNING) {
+            if (job.status() == PacedSearch.Status.RUNNING) {
                 running.add(entry);
             } else {
                 finished.add(entry);

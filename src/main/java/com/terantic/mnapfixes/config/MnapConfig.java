@@ -15,7 +15,6 @@ public final class MnapConfig {
 
     // Handles to the settings (not the values themselves).
     private static final ForgeConfigSpec.IntValue TICK_BUDGET_MS;
-    private static final ForgeConfigSpec.IntValue STRUCTURE_GIVE_UP_STEPS;
     private static final ForgeConfigSpec.BooleanValue BIOME_NEW_MODE;
     private static final ForgeConfigSpec.IntValue BIOME_NEW_RADIUS;
     private static final ForgeConfigSpec.BooleanValue DEBUG_COMMANDS;
@@ -27,16 +26,8 @@ public final class MnapConfig {
         builder.push("search");
         TICK_BUDGET_MS = builder
             .comment("Work per paced search per server tick, in milliseconds.",
-                     "A step can run over by one candidate or column, and by a slow structure confirmation.")
+                     "A step can run over by one column.")
             .defineInRange("tickBudgetMs", 10, 1, 40);
-
-        STRUCTURE_GIVE_UP_STEPS = builder
-            .comment("Steps a compass or Ritual of Locating structure search may take before it gives up.",
-                     "A search takes at most one step per server tick, so 2400 is at least 2 minutes at 20 TPS (see searchesPerTick).",
-                     "Total work is about tickBudgetMs x this (24 s at the defaults), so a lower budget gives up sooner.",
-                     "Read when a search starts, and when a ritual resumes after a restart.",
-                     "Biome searches have no step limit; the edge of their spiral ends them.")
-            .defineInRange("structureGiveUpSteps", 2400, 200, 36000);
 
         SEARCHES_PER_TICK = builder
             .comment("How many paced searches may take a step each server tick; the others wait their turn, first come,",
@@ -88,11 +79,6 @@ public final class MnapConfig {
         return value(TICK_BUDGET_MS) * 1_000_000L;
     }
 
-    // Steps a structure search may take before it gives up.  Read once, when the search starts.
-    public static int structureGiveUpSteps() {
-        return value(STRUCTURE_GIVE_UP_STEPS);
-    }
-
     // How many paced searches may step each server tick (0: no limit).  Read every tick.
     public static int searchesPerTick() {
         return value(SEARCHES_PER_TICK);
@@ -125,9 +111,9 @@ public final class MnapConfig {
 
     private static void log(String what, ModConfigEvent event) {
         if (event.getConfig().getSpec() == SPEC) {
-            MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, structureGiveUpSteps={}, "
+            MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, "
                 + "searchesPerTick={}, biomeNewMode={}, radiusChunks={}, debugCommands={}", what,
-                event.getConfig().getFileName(), TICK_BUDGET_MS.get(), STRUCTURE_GIVE_UP_STEPS.get(),
+                event.getConfig().getFileName(), TICK_BUDGET_MS.get(),
                 SEARCHES_PER_TICK.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get(),
                 DEBUG_COMMANDS.get());
         }
