@@ -1,6 +1,6 @@
 # MnA Proposed Fixes
 
-An unofficial Forge addon for **Mana and Artifice 4.0.1** (Minecraft 1.20.1). It tidies up after compass and ritual searches that are cut short, lets the Thaumaturgic Compass's "New Generation Only" mode look for places nobody has visited yet, records where a found structure really is, and adds several smaller fixes.
+An unofficial Forge addon for **Mana and Artifice 4.0.1 and later** (Minecraft 1.20.1). It tidies up after compass and ritual searches that are cut short, lets the Thaumaturgic Compass's "New Generation Only" mode look for places nobody has visited yet, records where a found structure really is, and adds several smaller fixes.
 
 The addon changes MnA only through Mixins, at runtime. This repository contains no MnA code or assets. It is a stopgap for players and packs, and an open invitation to MnA's developer: if anything here is useful, please take it. Each section says what the addon does and which MnA code it patches.
 
@@ -8,13 +8,13 @@ Not affiliated with or endorsed by the author of Mana and Artifice.
 
 ## Requirements
 
-- Minecraft 1.20.1 with Forge or NeoForge, version 47.1.99 or later. Tested on Forge 47.4.28; not yet tested on NeoForge with MnA 4.0.1.
-- Mana and Artifice **exactly 4.0.1**. The mixins target that version's code, so Forge refuses to load the addon with any other version. For MnA 4.0.0, use the addon's version 2.0.0 (commit `e15043f`); for MnA 3.1.11, use 1.0.x (branch `core`).
+- Minecraft 1.20.1 with Forge or NeoForge, version 47.1.99 or later. Tested on Forge 47.4.28; not yet tested on NeoForge with MnA 4.0.x.
+- Mana and Artifice **4.0.1 or later**. Tested with 4.0.1 and 4.0.2. The mixins target MnA's own code, so a later MnA version can break one of them; the game then stops with a Mixin error that names `mnapfixes`. For MnA 4.0.0, use the addon's version 2.0.0 (commit `e15043f`); for MnA 3.1.11, use 1.0.x (branch `core`).
 - Install it on the server and on every client. The search fixes run on the server; the compass needle and particle fixes run on the client.
 
 ## Summary
 
-| Area | MnA 4.0.1 on its own | With the addon |
+| Area | MnA on its own | With the addon |
 |---|---|---|
 | Server stops during a search | A Ritual of Locating's reagents can be lost. In single-player, the compass can say "still searching" until the game is restarted | The search ends as "nothing found": the reagents drop at the ritual, and the compass can search again |
 | Player leaves during a search | The search runs to its end, which takes minutes if the target can't generate. A player who comes back sooner has to wait for it | The search stops when the player leaves |
@@ -30,7 +30,7 @@ Not affiliated with or endorsed by the author of Mana and Artifice.
 
 ## Search fixes
 
-MnA 4.0.1 searches on its own threads (`WorldUtils.locateStructureAsync` and `locateBiomeAsync`), so searching no longer freezes the server. The addon leaves the searching to MnA and fixes what happens around it. The one search it still runs itself is the Biome compass's "New Generation Only", a mode MnA doesn't have.
+Since 4.0.1, MnA searches on its own threads (`WorldUtils.locateStructureAsync` and `locateBiomeAsync`), so searching no longer freezes the server. The addon leaves the searching to MnA and fixes what happens around it. The one search it still runs itself is the Biome compass's "New Generation Only", a mode MnA doesn't have.
 
 MagiChem's Traveller's Compass is a Thaumaturgic Compass underneath, so it gets every compass fix too.
 
@@ -84,7 +84,7 @@ MnA tracks a found structure at its locate point: the corner of the structure's 
 
 ### Ritual of Locating: something to see
 
-In MnA 4.0.1 the ritual is over as soon as its search starts, and the compass or the reagents turn up later. For a target that can't generate, "later" was more than three minutes in testing, with nothing to see at the ritual.
+Since MnA 4.0.1, the ritual is over as soon as its search starts, and the compass or the reagents turn up later. For a target that can't generate, "later" was more than three minutes in testing, with nothing to see at the ritual.
 
 The addon shows a ring of particles and a chime when the search starts. For a structure, the ring widens and the chime rises as the search moves outward. A find draws a line of particles toward the target; a miss gives a puff of smoke. MnA's own search triggers all of this, so nothing extra runs every tick. The visuals are placeholders, all in one class (`visual/RitualVisuals`) so an artist can replace them. (Patches `RitualEffectLocate.applyRitualEffect` and `WorldUtils$StructureSearch.scanRings`.)
 
@@ -102,9 +102,11 @@ MnA checks for a curio only in its named slot (ring, necklace, ...) through `Cur
 - the Warding Amulet loses free upkeep for Bound Shield;
 - the Bonefeather, Reedfeather and Coalfeather charms lose their death save.
 
-A copy in the generic slot can also hide a second copy in the named slot.
+In MnA 4.0.1, a copy in the generic slot can also hide a second copy in the named slot. MnA 4.0.2 fixes that.
 
 The addon also accepts a curio found in the generic slot. It can only turn MnA's "not equipped" into "equipped", never the reverse. Keybinds that MnA ties to a named slot are left as MnA built them.
+
+A charm that saves its wearer from the generic slot is used up, as it is in its named slot. Since 4.0.2, MnA looks for the curio to use up only in the named slot, so there the addon also patches `CuriosInterop.FindInCurioSlot`.
 
 ### Startup crash in spell-adjuster registration
 
@@ -147,7 +149,7 @@ The settings also apply while the world runs, but Forge's file watcher can miss 
 ## For modpack authors
 
 - **Structures that can't generate.** If your pack replaces vanilla structures with other mods' versions (YUNG's temples, for example), a search for the vanilla one checks every candidate in MnA's 100 rings before it reports a miss. For the vanilla desert pyramid that took 3 to 3.5 minutes on a 32-thread PC, at a steady 20 TPS. Other players' searches share MnA's search threads with it meanwhile. To end these searches at once, give the vanilla structure an empty biome list (`"biomes": []` in a datapack override of its structure JSON). Don't empty the `#minecraft:has_structure/*` biome tags instead: other mods' structures use them.
-- **Wandering Wizard.** MnA 4.0.1 has its own structure tag, `mna:no_thaum_link`. The wizard doesn't offer Thaumaturgic Links for structures in it, so it's a good place for the structures your pack replaces.
+- **Wandering Wizard.** Since 4.0.1, MnA has its own structure tag, `mna:no_thaum_link`. The wizard doesn't offer Thaumaturgic Links for structures in it, so it's a good place for the structures your pack replaces.
 - **Log lines.** The addon logs a line when it ends, redirects or drops an MnA search (`MnA search:`), when it writes a target (`compass target:`), and for each biome "New Generation Only" search with its result and cost (`biome search:`).
 
 ## For developers
@@ -226,7 +228,7 @@ com.terantic.mnapfixes.api.CompassTargetDeliveredEvent
     getTarget()  // MnA's point, the same as LodestonePos X/Y/Z
 ```
 
-- It is posted for every compass search that finds something. In MnA 4.0.1 these results arrive after the compass's `use` has returned, so a mod that copies compass NBT at the end of `use` won't see them there.
+- It is posted for every compass search that finds something. Since MnA 4.0.1, these results arrive after the compass's `use` has returned, so a mod that copies compass NBT at the end of `use` won't see them there.
 - It isn't posted for a miss, or for a Ritual of Locating, whose result is a new compass that nobody holds yet.
 - To keep the addon an optional dependency, register the listener only when `ModList.get().isLoaded("mnapfixes")`, and reference the event class only from that listener class.
 

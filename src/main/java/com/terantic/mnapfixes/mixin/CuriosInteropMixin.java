@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.Unique;
 
 import com.mna.interop.CuriosInterop;
 import com.terantic.mnapfixes.MNapBase;
@@ -18,33 +19,44 @@ import top.theillusivec4.curios.api.SlotResult;
 import top.theillusivec4.curios.api.SlotTypePreset;
 import top.theillusivec4.curios.api.type.capability.ICuriosItemHandler;
 
-// MnA checks for a curio only in its named slot (ring, necklace, ...), so one worn in Curios'
-// generic 'curio' slot didn't count.  This makes it so generics *also* work.
-// As written, they do not.  This nudges that to play nice.
+@SuppressWarnings("removal")
 @Mixin(value = CuriosInterop.class, remap = false)
 public abstract class CuriosInteropMixin {
 
-    @SuppressWarnings("removal")
     @Inject(method = "IsItemInCurioSlot", at = @At("RETURN"), cancellable = true)
     private static void mnapfixes$acceptGenericSlot(Item item, LivingEntity entity, SlotTypePreset slot,
             CallbackInfoReturnable<Boolean> cir) {
-        if (cir.getReturnValue()) {
-            return;
+        if (!cir.getReturnValue() && mnapfixes$find(item, entity, slot).isPresent()) {
+            cir.setReturnValue(true);
         }
+    }
 
+    // Since 4.0.2, MnA finds the curio here, both to ask whether it's worn and to damage it.  Without this, a charm in
+    // the generic slot would save its wearer and never be used up.  MnA 4.0.1 doesn't have this method, and damages a
+    // curio in any slot, hence require = 0.
+    @Inject(method = "FindInCurioSlot", at = @At("RETURN"), cancellable = true, require = 0)
+    private static void mnapfixes$findGenericSlot(Item item, LivingEntity entity, SlotTypePreset slot,
+            CallbackInfoReturnable<Optional<SlotResult>> cir) {
+        if (cir.getReturnValue().isEmpty()) {
+            cir.setReturnValue(mnapfixes$find(item, entity, slot));
+        }
+    }
+
+    @Unique
+    private static Optional<SlotResult> mnapfixes$find(Item item, LivingEntity entity, SlotTypePreset slot) {
         Optional<ICuriosItemHandler> inventory = CuriosApi.getCuriosInventory(entity).resolve();
         if (inventory.isEmpty()) {
-            return;
+            return Optional.empty();
         }
 
         for (SlotResult result : inventory.get().findCurios(item)) {
             String id = result.slotContext().identifier();
             if (id.equalsIgnoreCase(slot.getIdentifier()) || id.equals("curio")) {
-                MNapBase.LOGGER.debug("IsItemInCurioSlot: {} found in slot '{}' (asked for '{}')",
+                MNapBase.LOGGER.debug("CuriosInterop: {} found in slot '{}' (asked for '{}')",
                     item, id, slot.getIdentifier());
-                cir.setReturnValue(true);
-                return;
+                return Optional.of(result);
             }
         }
+        return Optional.empty();
     }
 }
