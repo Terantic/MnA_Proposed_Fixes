@@ -6,7 +6,6 @@ import java.util.UUID;
 
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
-import com.terantic.mnapfixes.api.CompassTarget;
 import com.terantic.mnapfixes.api.CompassTargetDeliveredEvent;
 import com.terantic.mnapfixes.config.MnapConfig;
 
@@ -177,9 +176,6 @@ public final class CompassSearches {
 
     // Runs once, on the server thread, when the scheduler finishes the job.
     private static void deliver(SearchJob job, UUID playerId, UUID jobId, ResourceLocation key, int startTick) {
-        CompassTarget target = job.status() == SearchJob.Status.FOUND
-            ? StructureTargets.probe(job.level(), job.structure(), job.resultChunk())
-            : null;
 
         MNapBase.LOGGER.info("compass result: {} after {} steps over {} ticks, {} ms of work, {} candidates, {} confirmations ({} ms), longest step {} ms, result={}, presence={}, mode={}, {} skipped ({} us of footprint checks)",
             job.status(), job.steps(), job.level().getServer().getTickCount() - startTick,
@@ -191,7 +187,7 @@ public final class CompassSearches {
             MNapBase.LOGGER.info("compass result: skipped {}", skip);
         }
         handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Structure,
-            job.mode() == SearchJob.Mode.NEW_ONLY, target);
+            job.mode() == SearchJob.Mode.NEW_ONLY);
     }
 
     // The same for a biome job.
@@ -201,13 +197,12 @@ public final class CompassSearches {
             job.status(), job.steps(), job.level().getServer().getTickCount() - startTick,
             job.workNanos() / 1_000_000, job.columns(), job.longestStepNanos() / 1_000_000,
             job.status() == SearchJob.Status.FOUND ? job.result() : "none", job.checkSummary());
-        handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome, job.newOnly(),
-            job.status() == SearchJob.Status.FOUND ? CompassTarget.biome(job.result()) : null);
+            handOver(job, playerId, jobId, key, ThaumaturgicCompass.TrackType.Biome, job.newOnly());
     }
 
     // Either kind: find the player and the tagged compass, check the result still fits it, and write it.
     private static void handOver(PacedSearch job, UUID playerId, UUID jobId, ResourceLocation key,
-            ThaumaturgicCompass.TrackType type, boolean newOnly, CompassTarget target) {
+            ThaumaturgicCompass.TrackType type, boolean newOnly) {
         Running current = running.get(playerId);
         if (current != null && current.job() == job) {
             running.remove(playerId);
@@ -240,7 +235,6 @@ public final class CompassSearches {
         }
         if (job.status() == SearchJob.Status.FOUND) {
             player.sendSystemMessage(Component.translatable("item.mna.thaumaturgic_compass.search_success"));
-            TargetHandoff.offer(job.level().dimension(), job.result(), key, target);
             // setTrackedPosition switches the mode off; put it back, as MnA does for its own searches.
             boolean mode = ThaumaturgicCompass.getTrackMode(stack);
             ThaumaturgicCompass.setTrackedPosition(stack, job.level().dimension(), job.result(), key, type);
@@ -264,11 +258,9 @@ public final class CompassSearches {
     }
 
     // Running searches hold their ServerLevel, and single-player reuses this map in the next world.
-    // TargetHandoff's slot is emptied for the same reason.
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         running.clear();
-        TargetHandoff.clear();
     }
 
     // A player who logs out takes their search along: it's cancelled, and the compass loses its tag.

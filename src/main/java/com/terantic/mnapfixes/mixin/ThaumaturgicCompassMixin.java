@@ -14,10 +14,11 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTarget;
+import com.terantic.mnapfixes.api.CompassTargetDeliveredEvent;
 import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.search.CompassSearches;
 import com.terantic.mnapfixes.search.MnaSearches;
-import com.terantic.mnapfixes.search.TargetHandoff;
+import com.terantic.mnapfixes.search.StructureTargets;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -37,7 +38,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
-
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.registries.ForgeRegistries;
 
 // Fixes and additions to MnA's ThaumaturgicCompass.  MagiChem's Traveller's Compass has these too.
@@ -47,13 +48,14 @@ import net.minecraftforge.registries.ForgeRegistries;
 @Mixin(value = ThaumaturgicCompass.class, remap = false)
 public abstract class ThaumaturgicCompassMixin {
 
-    // MnA has just written a fresh LodestonePos.  If a target was worked out for exactly this result,
-    // add it inside.  Any later setTrackedPosition replaces LodestonePos, and the extension with it.
+    // Every result is written here: MnA's compass searches, the ritual's new compass, and the paced engine's.
+    // MnA has just written a fresh LodestonePos.  Work out the true target behind it and add it inside.  Any
+    // later setTrackedPosition replaces LodestonePos, and the target with it.
     @Inject(method = "setTrackedPosition", at = @At("RETURN"))
     private static void mnapfixes$writeTarget(ItemStack stack, ResourceKey<Level> dimension, BlockPos pos,
             ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
         try {
-            CompassTarget target = TargetHandoff.take(dimension, pos, key);
+            CompassTarget target = StructureTargets.forResult(dimension, pos, key, type);
             CompoundTag tag = stack.getTag();
             if (target == null || tag == null || !tag.contains(CompassItem.TAG_LODESTONE_POS, Tag.TAG_COMPOUND)) {
                 MNapBase.LOGGER.info("compass target: none for {} at {}", key, pos.toShortString());
@@ -163,7 +165,7 @@ public abstract class ThaumaturgicCompassMixin {
             MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
         }
     }
-    
+
     // MnA's own search has just started.  Remember it under the player's ID, so it can be ended when they leave.
     @ModifyExpressionValue(method = "search_structure", at = @At(value = "INVOKE",
         target = "Lcom/mna/rituals/effects/WorldUtils;locateStructureAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Ljava/util/concurrent/CompletableFuture;"))
@@ -188,5 +190,18 @@ public abstract class ThaumaturgicCompassMixin {
     private static ItemStack mnapfixes$followCompass(ItemStack held, ServerPlayer player, ItemStack stack,
             ServerLevel level, BlockPos pos, ResourceLocation key, ThaumaturgicCompass.TrackType type) {
         return pos == null ? held : MnaSearches.findMoved(player, held, key, type);
+    }
+
+    // MnA has written its result and put the compass's mode back.  Tell other mods, as CompassSearches does for
+    // the paced engine's results.  The player is looked up again: one who died during the search, or came back
+    // from the End, is a new object.
+    @Inject(method = "finishSearch", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/nbt/CompoundTag;putBoolean(Ljava/lang/String;Z)V",
+        shift = At.Shift.AFTER, remap = true))
+    private static void mnapfixes$postDelivered(ServerPlayer player, ItemStack stack, ServerLevel level, BlockPos pos,
+            ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
+        ServerPlayer current = player.server.getPlayerList().getPlayer(player.getUUID());
+        MinecraftForge.EVENT_BUS.post(new CompassTargetDeliveredEvent(current == null ? player : current,
+            stack, key, pos));
     }
 }
