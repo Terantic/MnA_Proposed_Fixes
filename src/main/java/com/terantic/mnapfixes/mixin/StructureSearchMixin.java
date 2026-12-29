@@ -10,9 +10,17 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 
+import com.terantic.mnapfixes.search.FootprintCheck;
 import com.terantic.mnapfixes.visual.RitualVisuals;
 
+import net.minecraft.core.Holder;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.TickTask;
@@ -30,6 +38,14 @@ public abstract class StructureSearchMixin {
     @Shadow
     @Final
     private MinecraftServer server;
+
+    @Shadow
+    @Final
+    private ServerLevel level;
+
+    @Shadow
+    @Final
+    private Holder<Structure> structure;
 
     // How far out the scan is.  Only the scan's own thread changes it.
     @Shadow
@@ -57,5 +73,21 @@ public abstract class StructureSearchMixin {
     private void mnapfixes$showProgress(CallbackInfo ci) {
         int ring = this.nextRing - 1;
         this.server.tell(new TickTask(this.server.getTickCount(), () -> RitualVisuals.progress(this.result, ring)));
+    }
+    
+    // "New Generation Only": MnA has found a structure and asks whether it may return it.  canBeReferenced only says
+    // whether an earlier search has claimed the structure, not whether anyone has been there, so ask that instead.
+    @WrapOperation(method = "verify", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/level/levelgen/structure/StructureStart;canBeReferenced()Z", remap = true))
+    private boolean mnapfixes$nobodyHasBeenThere(StructureStart start, Operation<Boolean> original) {
+        return FootprintCheck.test(this.level, this.structure, start.getChunkPos()).isNew();
+    }
+
+    // Right after a yes, MnA claims the structure so that no later search returns it.  Without the claim the compass
+    // gives the same answer until somebody goes there, and explorer maps, which use the same claims, aren't affected.
+    @WrapOperation(method = "verify", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/level/StructureManager;addReference(Lnet/minecraft/world/level/levelgen/structure/StructureStart;)V",
+        remap = true))
+    private void mnapfixes$claimNothing(StructureManager manager, StructureStart start, Operation<Void> original) {
     }
 }

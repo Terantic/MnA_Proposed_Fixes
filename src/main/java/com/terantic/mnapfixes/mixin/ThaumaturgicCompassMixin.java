@@ -122,28 +122,6 @@ public abstract class ThaumaturgicCompassMixin {
         }
     }
 
-    // We use this to use our paced engine search (structure edition).  MnA's own search runs when the engine
-    // refuses it.
-    @Inject(method = "search_structure", at = @At("HEAD"), cancellable = true)
-    private static void mnapfixes$onSearchStructure(ServerPlayer player, ItemStack stack, boolean skipGeneratedChunks,
-            CallbackInfo ci) {
-        if (!skipGeneratedChunks || MnaSearches.isSearching(player)
-                || ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure) {
-            return;
-        }
-        try {
-            ResourceLocation key = ThaumaturgicCompass.getTrackedID(stack);
-            MNapBase.LOGGER.info("compass search: {} with {}, key={}, newOnly={}, origin={}",
-                player.getGameProfile().getName(), ForgeRegistries.ITEMS.getKey(stack.getItem()),
-                key, skipGeneratedChunks, BlockPos.containing(player.position()));
-            if (CompassSearches.start(player, stack, skipGeneratedChunks)) {
-                ci.cancel();
-            }
-        } catch (RuntimeException e) {
-            MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
-        }
-    }
-
     // We use this to use our paced engine search (biome edition).  MnA's own search runs when the engine
     // refuses it.
     @Inject(method = "search_biome", at = @At("HEAD"), cancellable = true)
@@ -170,8 +148,8 @@ public abstract class ThaumaturgicCompassMixin {
     @ModifyExpressionValue(method = "search_structure", at = @At(value = "INVOKE",
         target = "Lcom/mna/rituals/effects/WorldUtils;locateStructureAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Ljava/util/concurrent/CompletableFuture;"))
     private static CompletableFuture<BlockPos> mnapfixes$trackStructureSearch(CompletableFuture<BlockPos> search,
-            ServerPlayer player) {
-        MnaSearches.trackFor(player, search);
+            ServerPlayer player, ItemStack stack) {
+        MnaSearches.trackFor(player, stack, search);
         return search;
     }
 
@@ -179,8 +157,8 @@ public abstract class ThaumaturgicCompassMixin {
     @ModifyExpressionValue(method = "search_biome", at = @At(value = "INVOKE",
         target = "Lcom/mna/rituals/effects/WorldUtils;locateBiomeAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Ljava/util/concurrent/CompletableFuture;"))
     private static CompletableFuture<BlockPos> mnapfixes$trackBiomeSearch(CompletableFuture<BlockPos> search,
-            ServerPlayer player) {
-        MnaSearches.trackFor(player, search);
+            ServerPlayer player, ItemStack stack) {
+        MnaSearches.trackFor(player, stack, search);
         return search;
     }
 
@@ -190,6 +168,19 @@ public abstract class ThaumaturgicCompassMixin {
     private static ItemStack mnapfixes$followCompass(ItemStack held, ServerPlayer player, ItemStack stack,
             ServerLevel level, BlockPos pos, ResourceLocation key, ThaumaturgicCompass.TrackType type) {
         return pos == null ? held : MnaSearches.findMoved(player, held, key, type);
+    }
+
+    // MnA is about to write its result.  A search that ran in one mode has no answer for the other, so when the
+    // mode was changed in the meantime, the compass keeps what it had.
+    @Inject(method = "finishSearch", at = @At(value = "INVOKE",
+        target = "Lcom/mna/items/artifice/ThaumaturgicCompass;getTrackMode(Lnet/minecraft/world/item/ItemStack;)Z"),
+        cancellable = true)
+    private static void mnapfixes$dropOtherMode(ServerPlayer player, ItemStack stack, ServerLevel level, BlockPos pos,
+            ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
+        if (MnaSearches.modeChanged(player, stack)) {
+            MNapBase.LOGGER.info("MnA search: the compass's mode was changed during the search, result for {} dropped", key);
+            ci.cancel();
+        }
     }
 
     // MnA has written its result and put the compass's mode back.  Tell other mods, as CompassSearches does for

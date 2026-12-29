@@ -30,8 +30,8 @@ import net.minecraftforge.fml.common.Mod;
 // "New Generation Only" - a structure is new while no chunk under it has reached full status.
 // A chunk reaches full status only when it's generated all the way, which happens when a player comes near (or
 // something else loads it for real); locating a structure, and generating its neighbours, leave only partial
-// chunks.  So no full chunk under it means nobody has been there.  MnA's own "New Generation Only" passes
-// skipKnown = true to vanilla's locate, which instead skips structures that an earlier search claimed.
+// chunks.  So no full chunk under it means nobody has been there.  MnA's own "New Generation Only" uses vanilla's
+// claims instead (StructureStart.canBeReferenced), which only skip structures that an earlier search returned.
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public final class FootprintCheck {
 
@@ -75,6 +75,9 @@ public final class FootprintCheck {
                 if (!SCAN_FAILED.equals(source)) {
                     notNew.add(key);
                 }
+                MNapBase.LOGGER.debug("footprint check: {} in {} is not new, chunk {} is full ({})",
+                    structure.unwrapKey().map(name -> name.location().toString()).orElse("?"), startChunk, chunks.get(i),
+                    source);
                 return new Verdict(false, "full (" + source + ") at #" + (i + 1) + " of " + chunks.size()
                     + " " + chunks.get(i) + ", " + (System.nanoTime() - begin) / 1_000 + " us");
             }

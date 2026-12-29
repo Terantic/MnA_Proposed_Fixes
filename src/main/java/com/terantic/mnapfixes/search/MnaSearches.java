@@ -34,8 +34,11 @@ public final class MnaSearches {
     // Every unfinished search, rituals included.
     private static final Set<CompletableFuture<BlockPos>> unfinished = new HashSet<>();
 
+    // A compass search, and the compass's mode when it started (true: "New Generation Only").
+    private record CompassSearch(CompletableFuture<BlockPos> future, boolean mode) {}
+
     // The compass searches among them, by player.  MnA allows one per player.
-    private static final Map<UUID, CompletableFuture<BlockPos>> byPlayer = new HashMap<>();
+    private static final Map<UUID, CompassSearch> byPlayer = new HashMap<>();
 
     // Remembers a search until it ends.  One that MnA answered at once is done already.
     public static void track(CompletableFuture<BlockPos> search) {
@@ -46,14 +49,21 @@ public final class MnaSearches {
         search.whenComplete((pos, error) -> unfinished.remove(search));
     }
 
-    // The same, for a compass search and its player.
-    public static void trackFor(ServerPlayer player, CompletableFuture<BlockPos> search) {
-        if (search.isDone()) {
+    public static void trackFor(ServerPlayer player, ItemStack stack, CompletableFuture<BlockPos> future) {
+        if (future.isDone()) {
             return;
         }
         UUID playerId = player.getUUID();
+        CompassSearch search = new CompassSearch(future, ThaumaturgicCompass.getTrackMode(stack));
         byPlayer.put(playerId, search);
-        search.whenComplete((pos, error) -> byPlayer.remove(playerId, search));
+        future.whenComplete((pos, error) -> byPlayer.remove(playerId, search));
+    }
+
+    // True when this compass's mode is no longer the one the player's search started in.  Asked while the search is
+    // handing over its result, so it is still in the map.
+    public static boolean modeChanged(ServerPlayer player, ItemStack stack) {
+        CompassSearch search = byPlayer.get(player.getUUID());
+        return search != null && search.mode() != ThaumaturgicCompass.getTrackMode(stack);
     }
 
     // True while MnA is running a compass search for this player.
@@ -65,11 +75,11 @@ public final class MnaSearches {
     // so MnA sends no message.  A ritual goes on without its caster, as MnA designed it.
     @SubscribeEvent
     public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-        CompletableFuture<BlockPos> search = byPlayer.get(event.getEntity().getUUID());
+        CompassSearch search = byPlayer.get(event.getEntity().getUUID());
         if (search != null) {
             MNapBase.LOGGER.info("MnA search: {} left, ending their compass search",
                 event.getEntity().getGameProfile().getName());
-            search.complete(null);
+            search.future().complete(null);
         }
     }
 
