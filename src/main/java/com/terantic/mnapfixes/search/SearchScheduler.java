@@ -18,7 +18,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = MNapBase.MODID)
 public class SearchScheduler {
 
-    private record Entry(PacedSearch job, LongSupplier budgetNanos, int maxSteps, Runnable onDone) {}
+    private record Entry(PacedSearch job, LongSupplier budgetNanos, Runnable onDone) {}
 
     // Only touched on the server thread (commands, ticks, and the stop event all run there), so no locking.
     private static final List<Entry> running = new ArrayList<>();
@@ -27,18 +27,12 @@ public class SearchScheduler {
     private static int loggedSearches;
     private static int loggedTurns;
 
-    // No step limit--used for biome searches and the bench.
+    // Puts a search at the end of the line.  onDone runs when it ends, unless it is cancelled.
     public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, Consumer<J> onDone) {
-        start(job, budgetNanos, Integer.MAX_VALUE, onDone);
+        running.add(new Entry(job, budgetNanos, () -> onDone.accept(job)));
     }
 
-    // After maxSteps steps, a job that is still running gives up (GAVE_UP) and finishes like any other.
-    public static <J extends PacedSearch> void start(J job, LongSupplier budgetNanos, int maxSteps,
-            Consumer<J> onDone) {
-        running.add(new Entry(job, budgetNanos, maxSteps, () -> onDone.accept(job)));
-    }
-
-    // Takes a search out of the line.  No callback.  Compass uses this on a logout--or when a new search starts.
+    // Takes a search out of the line, without its callback.  Nothing happens if it has already ended.
     public static void cancel(PacedSearch job) {
         running.removeIf(entry -> entry.job() == job);
     }
@@ -61,12 +55,7 @@ public class SearchScheduler {
         running.subList(0, turns).clear();
         List<Entry> finished = new ArrayList<>();
         for (Entry entry : stepping) {
-            PacedSearch job = entry.job();
-            if (job.step(entry.budgetNanos().getAsLong()) == PacedSearch.Status.RUNNING
-                    && job.steps() >= entry.maxSteps()) {
-                job.giveUp();
-            }
-            if (job.status() == PacedSearch.Status.RUNNING) {
+            if (entry.job().step(entry.budgetNanos().getAsLong()) == PacedSearch.Status.RUNNING) {
                 running.add(entry);
             } else {
                 finished.add(entry);

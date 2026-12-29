@@ -25,13 +25,13 @@ public final class MnapConfig {
 
         builder.push("search");
         TICK_BUDGET_MS = builder
-            .comment("Work per paced search per server tick, in milliseconds.",
-                     "A step can run over by one column.")
+            .comment("How long a Biome compass's \"New Generation Only\" search may work in one server tick, in milliseconds.",
+                     "A step can run over by one column.  All other searches are Mana and Artifice's own.")
             .defineInRange("tickBudgetMs", 10, 1, 40);
 
         SEARCHES_PER_TICK = builder
-            .comment("How many paced searches may take a step each server tick; the others wait their turn, first come,",
-                     "first served.  Each step does up to tickBudgetMs of work, so this times tickBudgetMs bounds the paced",
+            .comment("How many of these searches may take a step each server tick; the others wait their turn, first come,",
+                     "first served.  Each step does up to tickBudgetMs of work, so this times tickBudgetMs bounds their",
                      "work per tick.  Results don't change, only how long players wait.  0: no limit.  Read every tick.")
             .defineInRange("searchesPerTick", 2, 0, 64);
 
@@ -55,11 +55,9 @@ public final class MnapConfig {
 
         builder.push("debug");
         DEBUG_COMMANDS = builder
-            .comment("The /mnapfixes developer commands (benchmarks, parity checks, probes), for operators (level 2).",
-                     "Off by default: several run unpaced and can freeze the server (biomenew for up to a minute), and some",
-                     "change the world (skipknown claims structures; adjusterrace adds spell adjusters that stay until a",
-                     "restart).  Checked at each use; a player's command list (tab completion) follows a change when they",
-                     "next join or respawn.")
+            .comment("The /mnapfixes developer commands (checks and probes), for operators (level 2).",
+                     "Off by default: biomenew and biomenewparity can freeze the server for up to a minute.  Checked at",
+                     "each use; a player's command list (tab completion) follows a change when they next join or respawn.")
             .define("commands", false);
 
         builder.pop();

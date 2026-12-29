@@ -28,7 +28,7 @@ public final class CompassSearches {
         }
         ResourceKey<Biome> biome = ResourceKey.create(Registries.BIOME, key);
         BiomeSearchJob job = new BiomeSearchJob(level, holder -> holder.is(biome), origin,
-            WorldUtils.BIOME_SEARCH_RADIUS, WorldUtils.BIOME_HORIZONTAL_STEP, WorldUtils.BIOME_VERTICAL_STEP, true);
+            WorldUtils.BIOME_SEARCH_RADIUS, WorldUtils.BIOME_HORIZONTAL_STEP, WorldUtils.BIOME_VERTICAL_STEP);
         MNapBase.LOGGER.info("biome search: {} from {}, new generation only", key, origin.toShortString());
 
         CompletableFuture<BlockPos> search = new CompletableFuture<>();

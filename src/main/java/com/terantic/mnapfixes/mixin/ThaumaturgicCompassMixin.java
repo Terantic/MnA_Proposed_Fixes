@@ -44,13 +44,13 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.registries.ForgeRegistries;
 
 // Fixes and additions to MnA's ThaumaturgicCompass.  MagiChem's Traveller's Compass has these too.
-// Three bug fixes (the tracking mode reset by every result, biome results saved as Structure, block
-// clicks swallowed by useOn), routing searches to the paced engine, writing the true target, and the
-// Biome compass's "New Generation Only" toggle and tooltip.
+// The fixes: block clicks swallowed by useOn, a result lost when the compass moves during its search, and a search
+// that goes on after its player has left.  The additions: the true target beside every result, and "New Generation
+// Only" for Biome compasses.
 @Mixin(value = ThaumaturgicCompass.class, remap = false)
 public abstract class ThaumaturgicCompassMixin {
 
-    // Every result is written here: MnA's compass searches, the ritual's new compass, and the paced engine's.
+    // Every result is written here: the compass's own searches and the ritual's new compass.
     // MnA has just written a fresh LodestonePos.  Work out the true target behind it and add it inside.  Any
     // later setTrackedPosition replaces LodestonePos, and the target with it.
     @Inject(method = "setTrackedPosition", at = @At("RETURN"))
@@ -79,7 +79,7 @@ public abstract class ThaumaturgicCompassMixin {
     }
 
     // A plain use on a Biome compass toggles "New Generation Only", as MnA's use does for Structure
-    // compasses (bytecode offsets 92-137 of use() in MnA 3.1.11, the same calls).  For a Biome compass MnA's
+    // compasses (bytecode offsets 92-137 of use() in MnA 4.0.1, the same calls).  For a Biome compass MnA's
     // own body then goes straight to its return (offset 140), so this runs first and lets MnA return as usual.
     // Server side only, as MnA's toggle is, and only while the server config's biomeNewMode.enabled is on.
     @Inject(method = "use", at = @At("HEAD"), remap = true)
@@ -181,9 +181,8 @@ public abstract class ThaumaturgicCompassMixin {
         }
     }
 
-    // MnA has written its result and put the compass's mode back.  Tell other mods, as CompassSearches does for
-    // the paced engine's results.  The player is looked up again: one who died during the search, or came back
-    // from the End, is a new object.
+    // MnA has written the result and put the compass's mode back.  Tell other mods.  The player is looked up again:
+    // one who died during the search, or came back from the End, is a new object.
     @Inject(method = "finishSearch", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/nbt/CompoundTag;putBoolean(Ljava/lang/String;Z)V",
         shift = At.Shift.AFTER, remap = true))

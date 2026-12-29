@@ -9,10 +9,10 @@ import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
+import com.mna.rituals.effects.WorldUtils;
 import com.terantic.mnapfixes.MNapBase;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
@@ -66,7 +66,7 @@ public final class BiomePatchProbe {
     // The walk's answer: its NEW column (null if none) and the summary line.
     public record Walk(BlockPos found, String summary) {}
 
-    // MnA's biome spiral (columns 8 blocks apart, heights 64 apart outward from the origin's Y), with the
+    // MnA's biome columns (32 blocks apart, heights 64 apart outward from the origin's Y), with the
     // early-stopping patch test at each column's first matching height.  NOT NEW goes on to the next column; the
     // walk ends at the first NEW column, the radius, or the work cap.  Unpaced: dev single-player only.  Logs
     // each rejection decided past the column's own chunk (#1 in fill order) and returns the summary.  Server
@@ -77,11 +77,12 @@ public final class BiomePatchProbe {
         long begin = System.nanoTime();
         BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
         Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
-        // BiomeSearchJob's setup, with MnA's values (WorldUtils.locateBiome: 8 blocks across, 64 apart in height).
+        // BiomeSearchJob's setup, with MnA's values.
+        int step = WorldUtils.BIOME_HORIZONTAL_STEP;
         Set<Holder<Biome>> targets = source.possibleBiomes().stream().filter(biome)
             .collect(Collectors.toUnmodifiableSet());
         int[] heights = Mth.outFromOrigin(origin.getY(), level.getMinBuildHeight() + 1,
-            level.getMaxBuildHeight(), 64).toArray();
+            level.getMaxBuildHeight(), WorldUtils.BIOME_VERTICAL_STEP).toArray();
 
         int columns = 0;
         int matching = 0;
@@ -105,14 +106,14 @@ public final class BiomePatchProbe {
         long testNanos = 0;
         long atFirstNanos = 0;
         Map<String, Integer> fullBy = new TreeMap<>();
-        for (BlockPos offset : BlockPos.spiralAround(BlockPos.ZERO, radius / 8, Direction.EAST, Direction.SOUTH)) {
+        for (BlockPos offset : BiomeSearchJob.nearestFirst(radius / step)) {
             if (System.nanoTime() - begin >= WALK_CAP_NANOS) {
                 end = "work cap";
                 break;
             }
             columns++;
-            int x = origin.getX() + offset.getX() * 8;
-            int z = origin.getZ() + offset.getZ() * 8;
+            int x = origin.getX() + offset.getX() * step;
+            int z = origin.getZ() + offset.getZ() * step;
             for (int y : heights) {
                 Holder<Biome> holder = source.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y),
                     QuartPos.fromBlock(z), sampler);

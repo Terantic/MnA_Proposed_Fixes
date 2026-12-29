@@ -8,8 +8,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.eventbus.api.Event;
 
 // Posted on MinecraftForge.EVENT_BUS (server thread) right after a compass search wrote
-// its result to the stack: MnA's own search, or the addon's paced one.  A Ritual of
-// Locating doesn't post it, because its result is a new compass that nobody holds yet.
+// its result to the stack.  A Ritual of Locating doesn't post it, because its result is
+// a new compass that nobody holds yet.
 // target is the position MnA tracks (for a structure, MnA's locate point; for a biome,
 // the matching sample); the true target, when one was worked out, is read with
 // CompassTargets.get(stack).  key is the tracked structure or biome ID.
