@@ -1,7 +1,11 @@
 package com.terantic.mnapfixes.visual;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+import com.mna.rituals.effects.WorldUtils;
 import com.terantic.mnapfixes.MNapBase;
-import com.terantic.mnapfixes.search.PacedSearch;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -9,19 +13,68 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 
-// Placeholder visuals for a Ritual of Locating held while its search runs.  Every visual is in this class.
-// A real design can just replace things without touching the search itself.  Each method catches its own
-// errors: progress runs inside MnA's ritual tick, where an exception would quit the ritual and spit out
-// reagents, and found and miss run in the scheduler's end-of-tick callback.
+// What players near a Ritual of Locating see and hear while MnA searches, and when the search ends.  The ritual
+// itself is over as soon as its search starts, so without this nothing happens at its centre until the compass or
+// the reagents turn up.  MnA's search does the calling; nothing here runs every tick.
+// Placeholder visuals: a real design can replace the drawing without touching the search.
+// Server thread only.  Each method catches its own errors, because begin runs inside MnA's ritual.
 public final class RitualVisuals {
 
-    // Called once per tick held.  Every fifth step of the search: a ring of particles whose
-    // radius grows as the search moves outward.
-    // Every 20th step: a chime whose pitch rises with the search.
-    public static void progress(ServerLevel level, BlockPos center, PacedSearch job) {
+    // Shortest time between two particle rings, and between two chimes, in ticks.
+    private static final int RING_TICKS = 5;
+    private static final int CHIME_TICKS = 20;
+
+    // The rituals still waiting for their search.  Compass searches are never in here, so they draw nothing.
+    private static final Map<CompletableFuture<BlockPos>, Waiting> waiting = new HashMap<>();
+
+    // One of those rituals: where it is, and the game time from which it may draw and chime again.
+    private static final class Waiting {
+        private final ServerLevel level;
+        private final BlockPos center;
+        private long nextRingAt;
+        private long nextChimeAt;
+
+        private Waiting(ServerLevel level, BlockPos center) {
+            this.level = level;
+            this.center = center;
+        }
+    }
+
+    // A ritual has just started this search.  Show the first ring, and the ending when it comes.
+    public static void begin(CompletableFuture<BlockPos> search, ServerLevel level, BlockPos center) {
+        // A search MnA could answer at once (an unknown ID) is done already: only the ending is left to show.
+        if (!search.isDone()) {
+            waiting.put(search, new Waiting(level, center));
+            progress(search, 0);
+        }
+        search.whenComplete((target, error) -> {
+            waiting.remove(search);
+            // A search that ends because the server stops has no answer to show.
+            if (!level.getServer().isRunning()) {
+                return;
+            }
+            if (target == null) {
+                miss(level, center);
+            } else {
+                found(level, center, target);
+            }
+        });
+    }
+
+    // The search has reached this ring of MnA's 100: a circle of particles that is wider the further out it is,
+    // and a chime that is higher.  Near the ritual the search passes several rings a second, so not every call draws.
+    public static void progress(CompletableFuture<BlockPos> search, int ring) {
+        Waiting ritual = waiting.get(search);
+        if (ritual == null) {
+            return;
+        }
         try {
-            double fraction = job.progress();
-            if (job.steps() % 5 == 0) {
+            ServerLevel level = ritual.level;
+            BlockPos center = ritual.center;
+            long now = level.getGameTime();
+            double fraction = Math.min(1.0, (double) ring / WorldUtils.STRUCTURE_SEARCH_RADIUS);
+            if (now >= ritual.nextRingAt) {
+                ritual.nextRingAt = now + RING_TICKS;
                 double radius = 4.0 + 10.0 * fraction;
                 for (int i = 0; i < 32; i++) {
                     double angle = 2 * Math.PI * i / 32;
@@ -31,7 +84,8 @@ public final class RitualVisuals {
                         1, 0, 0, 0, 0);
                 }
             }
-            if (job.steps() % 20 == 0) {
+            if (now >= ritual.nextChimeAt) {
+                ritual.nextChimeAt = now + CHIME_TICKS;
                 level.playSound(null, center, SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.BLOCKS,
                     1.0f, (float) (0.5 + 1.5 * fraction));
             }
@@ -41,9 +95,9 @@ public final class RitualVisuals {
     }
 
     // We found a thing.  Make the line of shinies point towards where the found thing was.
-    // And a player level up ding.
+    // No sound of ours: MnA plays the lodestone compass's when its new compass appears.
     // Horizontal only: a structure's locate point is at Y 0, and a biome's Y is only the sample height.
-    public static void found(ServerLevel level, BlockPos center, BlockPos target) {
+    private static void found(ServerLevel level, BlockPos center, BlockPos target) {
         try {
             double dx = target.getX() - center.getX();
             double dz = target.getZ() - center.getZ();
@@ -57,14 +111,13 @@ public final class RitualVisuals {
                         2, 0.05, 0.05, 0.05, 0);
                 }
             }
-            level.playSound(null, center, SoundEvents.PLAYER_LEVELUP, SoundSource.BLOCKS, 1.0f, 1.0f);
         } catch (RuntimeException e) {
             MNapBase.LOGGER.error("RitualVisuals: found failed", e);
         }
     }
 
     // No target found.  Poof and a disappointed villager noise for you.
-    public static void miss(ServerLevel level, BlockPos center) {
+    private static void miss(ServerLevel level, BlockPos center) {
         try {
             level.sendParticles(ParticleTypes.LARGE_SMOKE,
                 center.getX() + 0.5, center.getY() + 0.5, center.getZ() + 0.5,
@@ -74,4 +127,6 @@ public final class RitualVisuals {
             MNapBase.LOGGER.error("RitualVisuals: miss failed", e);
         }
     }
+
+    private RitualVisuals() {}
 }

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTarget;
 import com.terantic.mnapfixes.mixin.ScatteredFeaturePieceAccessor;
@@ -16,8 +17,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.ChunkStatus;
@@ -30,11 +35,33 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.TemplateStructurePiece;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 import net.minecraft.world.level.levelgen.structure.structures.ShipwreckPieces;
+import net.minecraftforge.server.ServerLifecycleHooks;
 
 // Reads the structure start behind a found result: where is the structure--not the chunk corner per MnA.
 // MnA's locate point is the start chunk's corner at Y 0 (plus the placement's offset).  This reads the start
 // found there and works out the structure's real center and Y, as a CompassTarget.
 public class StructureTargets {
+
+    // The target behind a result, from what setTrackedPosition is told: a biome's is MnA's point itself, a
+    // structure's is worked out from its start.  Null when there is none, or when this isn't the server thread
+    // (reading a start can load a chunk).
+    public static CompassTarget forResult(ResourceKey<Level> dimension, BlockPos pos, ResourceLocation key,
+            ThaumaturgicCompass.TrackType type) {
+        if (type == ThaumaturgicCompass.TrackType.Biome) {
+            return CompassTarget.biome(pos);
+        }
+        MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+        if (type != ThaumaturgicCompass.TrackType.Structure || server == null || !server.isSameThread()) {
+            return null;
+        }
+        ServerLevel level = server.getLevel(dimension);
+        if (level == null) {
+            return null;
+        }
+        Holder<Structure> structure = level.registryAccess().registryOrThrow(Registries.STRUCTURE)
+            .getHolder(ResourceKey.create(Registries.STRUCTURE, key)).orElse(null);
+        return structure == null ? null : probeLocated(level, structure, pos);
+    }
 
     // Reads the start in this chunk, logs it, and returns its target (null: no start, or the read failed).
     public static CompassTarget probe(ServerLevel level, Holder<Structure> structure, ChunkPos chunk) {
@@ -97,9 +124,8 @@ public class StructureTargets {
         }
     }
 
-    // The start behind a point from MnA's own locate, whoever answered it (a ritual's hand-off, the engine, or
-    // vanilla, as for strongholds): the first start chunk that holds one.  Its own try: this runs inside MnA's
-    // locate, and an exception here would break the compass or ritual.
+    // The start behind a locate point, whichever search found it: the first start chunk that holds one.  Its own
+    // try: this runs while MnA writes the result, and an exception here would break the compass or the ritual.
     public static CompassTarget probeLocated(ServerLevel level, Holder<Structure> structure, BlockPos locatePos) {
         try {
             for (ChunkPos chunk : startChunks(level, structure, locatePos)) {

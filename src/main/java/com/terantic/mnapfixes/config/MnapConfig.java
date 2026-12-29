@@ -15,8 +15,6 @@ public final class MnapConfig {
 
     // Handles to the settings (not the values themselves).
     private static final ForgeConfigSpec.IntValue TICK_BUDGET_MS;
-    private static final ForgeConfigSpec.IntValue STRUCTURE_GIVE_UP_STEPS;
-    private static final ForgeConfigSpec.IntValue UNPACED_CAP_MS;
     private static final ForgeConfigSpec.BooleanValue BIOME_NEW_MODE;
     private static final ForgeConfigSpec.IntValue BIOME_NEW_RADIUS;
     private static final ForgeConfigSpec.BooleanValue DEBUG_COMMANDS;
@@ -27,29 +25,13 @@ public final class MnapConfig {
 
         builder.push("search");
         TICK_BUDGET_MS = builder
-            .comment("Work per paced search per server tick, in milliseconds.",
-                     "A step can run over by one candidate or column, and by a slow structure confirmation.")
+            .comment("How long a Biome compass's \"New Generation Only\" search may work in one server tick, in milliseconds.",
+                     "A step can run over by one column.  All other searches are Mana and Artifice's own.")
             .defineInRange("tickBudgetMs", 10, 1, 40);
 
-        STRUCTURE_GIVE_UP_STEPS = builder
-            .comment("Steps a compass or Ritual of Locating structure search may take before it gives up.",
-                     "A search takes at most one step per server tick, so 2400 is at least 2 minutes at 20 TPS (see searchesPerTick).",
-                     "Total work is about tickBudgetMs x this (24 s at the defaults), so a lower budget gives up sooner.",
-                     "Read when a search starts, and when a ritual resumes after a restart.",
-                     "Biome searches have no step limit; the edge of their spiral ends them.")
-            .defineInRange("structureGiveUpSteps", 2400, 200, 36000);
-
-        UNPACED_CAP_MS = builder
-            .comment("The longest one unpaced structure search may run, in milliseconds; the server does nothing else meanwhile.",
-                     "Unpaced: a call into Mana and Artifice's own locate that must answer at once (from another mod, or from a",
-                     "compass or ritual whose paced search couldn't run).  At the cap the search ends as not found.",
-                     "Searches the engine refuses (vanilla's stronghold, for one) run vanilla's own search, without this cap.",
-                     "Keep it well under max-tick-time in server.properties (60000 by default).")
-            .defineInRange("unpacedCapMs", 5000, 100, 30000);
-
         SEARCHES_PER_TICK = builder
-            .comment("How many paced searches may take a step each server tick; the others wait their turn, first come,",
-                     "first served.  Each step does up to tickBudgetMs of work, so this times tickBudgetMs bounds the paced",
+            .comment("How many of these searches may take a step each server tick; the others wait their turn, first come,",
+                     "first served.  Each step does up to tickBudgetMs of work, so this times tickBudgetMs bounds their",
                      "work per tick.  Results don't change, only how long players wait.  0: no limit.  Read every tick.")
             .defineInRange("searchesPerTick", 2, 0, 64);
 
@@ -73,11 +55,9 @@ public final class MnapConfig {
 
         builder.push("debug");
         DEBUG_COMMANDS = builder
-            .comment("The /mnapfixes developer commands (benchmarks, parity checks, probes), for operators (level 2).",
-                     "Off by default: several run unpaced and can freeze the server (biomenew for up to a minute), and some",
-                     "change the world (skipknown claims structures; adjusterrace adds spell adjusters that stay until a",
-                     "restart).  Checked at each use; a player's command list (tab completion) follows a change when they",
-                     "next join or respawn.")
+            .comment("The /mnapfixes developer commands (checks and probes), for operators (level 2).",
+                     "Off by default: biomenew and biomenewparity can freeze the server for up to a minute.  Checked at",
+                     "each use; a player's command list (tab completion) follows a change when they next join or respawn.")
             .define("commands", false);
 
         builder.pop();
@@ -95,16 +75,6 @@ public final class MnapConfig {
     // Work per paced search per server tick, in nanoseconds.  Asked at every step.
     public static long tickBudgetNanos() {
         return value(TICK_BUDGET_MS) * 1_000_000L;
-    }
-
-    // Steps a structure search may take before it gives up.  Read once, when the search starts.
-    public static int structureGiveUpSteps() {
-        return value(STRUCTURE_GIVE_UP_STEPS);
-    }
-
-    // The longest one unpaced search may run, in nanoseconds.  Read once, when the search starts.
-    public static long unpacedCapNanos() {
-        return value(UNPACED_CAP_MS) * 1_000_000L;
     }
 
     // How many paced searches may step each server tick (0: no limit).  Read every tick.
@@ -139,10 +109,10 @@ public final class MnapConfig {
 
     private static void log(String what, ModConfigEvent event) {
         if (event.getConfig().getSpec() == SPEC) {
-            MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, structureGiveUpSteps={}, unpacedCapMs={}, "
+            MNapBase.LOGGER.info("config: {} {}, tickBudgetMs={}, "
                 + "searchesPerTick={}, biomeNewMode={}, radiusChunks={}, debugCommands={}", what,
-                event.getConfig().getFileName(), TICK_BUDGET_MS.get(), STRUCTURE_GIVE_UP_STEPS.get(),
-                UNPACED_CAP_MS.get(), SEARCHES_PER_TICK.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get(),
+                event.getConfig().getFileName(), TICK_BUDGET_MS.get(),
+                SEARCHES_PER_TICK.get(), BIOME_NEW_MODE.get(), BIOME_NEW_RADIUS.get(),
                 DEBUG_COMMANDS.get());
         }
     }

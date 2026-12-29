@@ -9,7 +9,7 @@ import net.minecraft.server.level.ChunkMap;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 
-// The two private parts of ChunkMap that FootprintCheck (and FootprintProbe) need to see
+// The two private parts of ChunkMap that FootprintCheck needs to see
 // if a chunk has ever been generated: holders at any ticket level, and holders queued to
 // unload but not yet saved.
 @Mixin(ChunkMap.class)

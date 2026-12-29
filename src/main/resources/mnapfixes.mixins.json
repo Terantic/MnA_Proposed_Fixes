@@ -5,25 +5,22 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "mnapfixes.refmap.json",
   "mixins": [
-    "WorldUtilsMixin",
     "ThaumaturgicCompassMixin",
-    "MultiNoiseBiomeSourceAccessor",
-    "ChunkGeneratorAccessor",
     "CuriosInteropMixin",
-    "RitualMixin",
     "SpellCasterMixin",
     "SpellCasterAccessor",
     "ScatteredFeaturePieceAccessor",
     "TemplateStructurePieceAccessor",
     "ShipwreckPieceAccessor",
     "StructurePlacementAccessor",
-    "ChunkMapAccessor"
+    "ChunkMapAccessor",
+    "WorldUtilsMixin",
+    "StructureSearchMixin",
+    "RitualEffectLocateMixin"
   ],
   "client": [
-    "GuiLodestarV2Mixin",
-    "ClientEventHandlerMixin",
-    "ClientMessageHandlerMixin",
-    "CompassNeedleMixin"
+    "CompassNeedleMixin",
+    "EffectParticleSpawnerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

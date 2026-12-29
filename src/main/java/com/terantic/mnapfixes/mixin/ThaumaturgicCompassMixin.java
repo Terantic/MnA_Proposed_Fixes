@@ -1,22 +1,26 @@
 package com.terantic.mnapfixes.mixin;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mna.items.artifice.ThaumaturgicCompass;
 import com.terantic.mnapfixes.MNapBase;
 import com.terantic.mnapfixes.api.CompassTarget;
+import com.terantic.mnapfixes.api.CompassTargetDeliveredEvent;
 import com.terantic.mnapfixes.config.MnapConfig;
 import com.terantic.mnapfixes.search.CompassSearches;
-import com.terantic.mnapfixes.search.TargetHandoff;
+import com.terantic.mnapfixes.search.MnaSearches;
+import com.terantic.mnapfixes.search.StructureTargets;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -25,6 +29,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -35,41 +40,24 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
-
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.registries.ForgeRegistries;
 
 // Fixes and additions to MnA's ThaumaturgicCompass.  MagiChem's Traveller's Compass has these too.
-// Three bug fixes (the tracking mode reset by every result, biome results saved as Structure, block
-// clicks swallowed by useOn), routing searches to the paced engine, writing the true target, and the
-// Biome compass's "New Generation Only" toggle and tooltip.
+// The fixes: block clicks swallowed by useOn, a result lost when the compass moves during its search, and a search
+// that goes on after its player has left.  The additions: the true target beside every result, and "New Generation
+// Only" for Biome compasses.
 @Mixin(value = ThaumaturgicCompass.class, remap = false)
 public abstract class ThaumaturgicCompassMixin {
 
-    // setTrackedPosition writes tracking_mode = false with every result, which reset the compass's
-    // "New Generation Only" mode after each search.
-    // This was the jerk that kept causing the compass to flip back to 'false' on every result.
-    // Just skip that write and it's fine.
-    @WrapOperation(
-        method = "setTrackedPosition",
-        at = @At(value = "INVOKE",
-                 target = "Lnet/minecraft/nbt/CompoundTag;putBoolean(Ljava/lang/String;Z)V",
-                 remap = true))
-    private static void mnapfixes$keepTrackingMode(CompoundTag tag, String key, boolean value,
-            Operation<Void> original) {
-        if ("tracking_mode".equals(key)) {
-            return;
-        } else {
-            original.call(tag, key, value);
-        }
-    }
-
-    // MnA has just written a fresh LodestonePos.  If a target was worked out for exactly this result,
-    // add it inside.  Any later setTrackedPosition replaces LodestonePos, and the extension with it.
+    // Every result is written here: the compass's own searches and the ritual's new compass.
+    // MnA has just written a fresh LodestonePos.  Work out the true target behind it and add it inside.  Any
+    // later setTrackedPosition replaces LodestonePos, and the target with it.
     @Inject(method = "setTrackedPosition", at = @At("RETURN"))
     private static void mnapfixes$writeTarget(ItemStack stack, ResourceKey<Level> dimension, BlockPos pos,
             ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
         try {
-            CompassTarget target = TargetHandoff.take(dimension, pos, key);
+            CompassTarget target = StructureTargets.forResult(dimension, pos, key, type);
             CompoundTag tag = stack.getTag();
             if (target == null || tag == null || !tag.contains(CompassItem.TAG_LODESTONE_POS, Tag.TAG_COMPOUND)) {
                 MNapBase.LOGGER.info("compass target: none for {} at {}", key, pos.toShortString());
@@ -83,17 +71,6 @@ public abstract class ThaumaturgicCompassMixin {
         }
     }
 
-    // MnA saves a biome result as a Structure compass.  That is a problem.  search_biome passes
-    // TrackType.Structure to setTrackedPosition; pass Biome instead.
-    @ModifyArg(
-        method = "search_biome",
-        at = @At(value = "INVOKE",
-                 target = "Lcom/mna/items/artifice/ThaumaturgicCompass;setTrackedPosition(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Lcom/mna/items/artifice/ThaumaturgicCompass$TrackType;)V"),
-        index = 4)
-    private static ThaumaturgicCompass.TrackType mnapfixes$biomeTrackType(ThaumaturgicCompass.TrackType type) {
-        return ThaumaturgicCompass.TrackType.Biome;
-    }
-
     // MnA's 'useOn' returns SUCCESS but does nothing.  This is why right-clicks on blocks failed: a use while
     // aiming at a block never reached use() (no search, no mode toggle).  PASS lets use() run.
     @Inject(method = "useOn", at = @At("HEAD"), cancellable = true, remap = true)
@@ -102,7 +79,7 @@ public abstract class ThaumaturgicCompassMixin {
     }
 
     // A plain use on a Biome compass toggles "New Generation Only", as MnA's use does for Structure
-    // compasses (bytecode offsets 92-137 of use() in MnA 3.1.11, the same calls).  For a Biome compass MnA's
+    // compasses (bytecode offsets 92-137 of use() in MnA 4.0.1, the same calls).  For a Biome compass MnA's
     // own body then goes straight to its return (offset 140), so this runs first and lets MnA return as usual.
     // Server side only, as MnA's toggle is, and only while the server config's biomeNewMode.enabled is on.
     @Inject(method = "use", at = @At("HEAD"), remap = true)
@@ -147,44 +124,72 @@ public abstract class ThaumaturgicCompassMixin {
         }
     }
 
-    // We use this to use our paced engine search (structure edition).  MnA's own search runs when the engine
-    // refuses it.
-    @Inject(method = "search_structure", at = @At("HEAD"), cancellable = true)
-    private static void mnapfixes$onSearchStructure(ServerPlayer player, ItemStack stack, boolean skipGeneratedChunks,
-            CallbackInfo ci) {
-        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Structure) {
-            return;
-        }
-        try {
-            ResourceLocation key = ThaumaturgicCompass.getTrackedID(stack);
-            MNapBase.LOGGER.info("compass search: {} with {}, key={}, newOnly={}, origin={}",
-                player.getGameProfile().getName(), ForgeRegistries.ITEMS.getKey(stack.getItem()),
-                key, skipGeneratedChunks, BlockPos.containing(player.position()));
-            if (CompassSearches.start(player, stack, skipGeneratedChunks)) {
-                ci.cancel();
+    // A Biome compass in "New Generation Only": Mnap's search in the place of MnA's.  MnA waits for it as for its own.
+    @WrapOperation(method = "search_biome", at = @At(value = "INVOKE",
+        target = "Lcom/mna/rituals/effects/WorldUtils;locateBiomeAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Ljava/util/concurrent/CompletableFuture;"))
+    private static CompletableFuture<BlockPos> mnapfixes$searchNewOnly(ServerLevel level, BlockPos origin,
+            ResourceLocation key, Operation<CompletableFuture<BlockPos>> original, ServerPlayer player, ItemStack stack) {
+        if (MnapConfig.biomeNewModeEnabled() && ThaumaturgicCompass.getTrackMode(stack)) {
+            try {
+                CompletableFuture<BlockPos> search = CompassSearches.startBiome(level, origin, key);
+                if (search != null) {
+                    return search;
+                }
+            } catch (RuntimeException e) {
+                MNapBase.LOGGER.error("biome search: could not start for {}, left to MnA", key, e);
             }
-        } catch (RuntimeException e) {
-            MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
+        }
+        return original.call(level, origin, key);
+    }
+
+    // MnA's own search has just started.  Remember it under the player's ID, so it can be ended when they leave.
+    @ModifyExpressionValue(method = "search_structure", at = @At(value = "INVOKE",
+        target = "Lcom/mna/rituals/effects/WorldUtils;locateStructureAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;Z)Ljava/util/concurrent/CompletableFuture;"))
+    private static CompletableFuture<BlockPos> mnapfixes$trackStructureSearch(CompletableFuture<BlockPos> search,
+            ServerPlayer player, ItemStack stack) {
+        MnaSearches.trackFor(player, stack, search);
+        return search;
+    }
+
+    // The same for biomes.
+    @ModifyExpressionValue(method = "search_biome", at = @At(value = "INVOKE",
+        target = "Lcom/mna/rituals/effects/WorldUtils;locateBiomeAsync(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/resources/ResourceLocation;)Ljava/util/concurrent/CompletableFuture;"))
+    private static CompletableFuture<BlockPos> mnapfixes$trackBiomeSearch(CompletableFuture<BlockPos> search,
+            ServerPlayer player, ItemStack stack) {
+        MnaSearches.trackFor(player, stack, search);
+        return search;
+    }
+
+    // finishSearch writes to the ItemStack object from the click.  If the compass has moved since then, hand it
+    // the object the player has now.  A miss needs no compass, only the message.
+    @ModifyVariable(method = "finishSearch", at = @At("HEAD"), argsOnly = true)
+    private static ItemStack mnapfixes$followCompass(ItemStack held, ServerPlayer player, ItemStack stack,
+            ServerLevel level, BlockPos pos, ResourceLocation key, ThaumaturgicCompass.TrackType type) {
+        return pos == null ? held : MnaSearches.findMoved(player, held, key, type);
+    }
+
+    // MnA is about to write its result.  A search that ran in one mode has no answer for the other, so when the
+    // mode was changed in the meantime, the compass keeps what it had.
+    @Inject(method = "finishSearch", at = @At(value = "INVOKE",
+        target = "Lcom/mna/items/artifice/ThaumaturgicCompass;getTrackMode(Lnet/minecraft/world/item/ItemStack;)Z"),
+        cancellable = true)
+    private static void mnapfixes$dropOtherMode(ServerPlayer player, ItemStack stack, ServerLevel level, BlockPos pos,
+            ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
+        if (MnaSearches.modeChanged(player, stack)) {
+            MNapBase.LOGGER.info("MnA search: the compass's mode was changed during the search, result for {} dropped", key);
+            ci.cancel();
         }
     }
 
-    // We use this to use our paced engine search (biome edition).  MnA's own search runs when the engine
-    // refuses it.
-    @Inject(method = "search_biome", at = @At("HEAD"), cancellable = true)
-    private static void mnapfixes$onSearchBiome(ServerPlayer player, ItemStack stack, CallbackInfo ci) {
-        if (ThaumaturgicCompass.getTrackType(stack) != ThaumaturgicCompass.TrackType.Biome) {
-            return;
-        }
-        try {
-            MNapBase.LOGGER.info("compass search: {} with {}, key={}, biome, newOnly={}, origin={}",
-                player.getGameProfile().getName(), ForgeRegistries.ITEMS.getKey(stack.getItem()),
-                ThaumaturgicCompass.getTrackedID(stack), ThaumaturgicCompass.getTrackMode(stack),
-                player.blockPosition());
-            if (CompassSearches.startBiome(player, stack)) {
-                ci.cancel();
-            }
-        } catch (RuntimeException e) {
-            MNapBase.LOGGER.error("compass route: MnA (routing failed)", e);
-        }
+    // MnA has written the result and put the compass's mode back.  Tell other mods.  The player is looked up again:
+    // one who died during the search, or came back from the End, is a new object.
+    @Inject(method = "finishSearch", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/nbt/CompoundTag;putBoolean(Ljava/lang/String;Z)V",
+        shift = At.Shift.AFTER, remap = true))
+    private static void mnapfixes$postDelivered(ServerPlayer player, ItemStack stack, ServerLevel level, BlockPos pos,
+            ResourceLocation key, ThaumaturgicCompass.TrackType type, CallbackInfo ci) {
+        ServerPlayer current = player.server.getPlayerList().getPlayer(player.getUUID());
+        MinecraftForge.EVENT_BUS.post(new CompassTargetDeliveredEvent(current == null ? player : current,
+            stack, key, pos));
     }
 }
