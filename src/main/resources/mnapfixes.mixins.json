@@ -17,7 +17,8 @@
     "StructurePlacementAccessor",
     "ChunkMapAccessor",
     "WorldUtilsMixin",
-    "StructureSearchMixin"
+    "StructureSearchMixin",
+    "RitualEffectLocateMixin"
   ],
   "client": [
     "CompassNeedleMixin",
